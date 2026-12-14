@@ -3,7 +3,7 @@ use moeland_scene::{ModelData, references};
 use std::{fs, path::Path};
 
 pub struct ModelFiles {
-    pub manifest: Vec<u8>,
+    pub bundle: Vec<Vec<u8>>,
     moc: Vec<u8>,
     textures: Vec<Vec<u8>>,
 }
@@ -32,6 +32,10 @@ impl ModelFiles {
             .canonicalize()
             .with_context(|| path.display().to_string())?;
         let root = path.parent().context("manifest has no parent")?;
+        ensure!(
+            path.metadata()?.len() <= 8 * 1024 * 1024,
+            "manifest exceeds 8 MiB"
+        );
         let manifest = fs::read(&path)?;
         let mut remaining = 512 * 1024 * 1024;
         let mut files = references(&manifest)?
@@ -39,14 +43,20 @@ impl ModelFiles {
             .map(|name| read_relative(root, &name, &mut remaining));
         let moc = files.next().context("missing MOC3")??;
         let textures = files.collect::<Result<Vec<_>>>()?;
+        let names = moeland_scene::companions(&manifest)?;
+        let mut bundle = vec![manifest];
+        for name in names {
+            bundle.push(read_relative(root, &name, &mut remaining)?);
+        }
         Ok(Self {
-            manifest,
+            bundle,
             moc,
             textures,
         })
     }
     pub fn data(&self) -> ModelData<'_> {
         ModelData {
+            bundle: Some(&self.bundle),
             moc: &self.moc,
             textures: &self.textures,
         }

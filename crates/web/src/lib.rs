@@ -16,6 +16,11 @@ pub fn references(manifest: &[u8]) -> Result<Vec<String>, JsError> {
     moeland_scene::references(manifest).map_err(error)
 }
 
+#[wasm_bindgen]
+pub fn companions(manifest: &[u8]) -> Result<Vec<String>, JsError> {
+    moeland_scene::companions(manifest).map_err(error)
+}
+
 #[wasm_bindgen(typescript_custom_section)]
 const PARAMETER_TYPE: &str = r#"
 export interface Parameter {
@@ -25,6 +30,14 @@ export interface Parameter {
     default: number;
     value: number;
     pinned: boolean;
+    layers: { tracking: number; motion: number; expression: number; physics: number };
+}
+export interface Command {
+    id:string;
+    kind:"motion" | "expression" | "outfit";
+    label:string;
+    duration?:number;
+    looping:boolean;
 }
 "#;
 
@@ -43,6 +56,7 @@ impl Moeland {
         moc: Vec<u8>,
         textures: Vec<Uint8Array>,
         builtin_menu: bool,
+        bundle: Option<Vec<Uint8Array>>,
     ) -> Result<Moeland, JsError> {
         let size = [canvas.width(), canvas.height()];
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
@@ -50,12 +64,14 @@ impl Moeland {
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
         let surface = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas))?;
+        let bundle = bundle.map(|b| b.iter().map(Uint8Array::to_vec).collect::<Vec<_>>());
         let textures: Vec<_> = textures.iter().map(Uint8Array::to_vec).collect();
         let viewer = Viewer::new(
             &instance,
             surface,
             size,
             ModelData {
+                bundle: bundle.as_deref(),
                 moc: &moc,
                 textures: &textures,
             },
@@ -82,10 +98,17 @@ impl Moeland {
             .map_err(error)
     }
 
-    pub fn replace(&mut self, moc: &[u8], textures: Vec<Uint8Array>) -> Result<(), JsError> {
+    pub fn replace(
+        &mut self,
+        moc: &[u8],
+        textures: Vec<Uint8Array>,
+        bundle: Option<Vec<Uint8Array>>,
+    ) -> Result<(), JsError> {
+        let bundle = bundle.map(|b| b.iter().map(Uint8Array::to_vec).collect::<Vec<_>>());
         let textures: Vec<_> = textures.iter().map(Uint8Array::to_vec).collect();
         self.viewer
             .replace(ModelData {
+                bundle: bundle.as_deref(),
                 moc,
                 textures: &textures,
             })
@@ -100,6 +123,29 @@ impl Moeland {
             .scene()
             .model_point(self.viewer.viewport().logical, self.controls.zoom(), [x, y])
             .to_vec()
+    }
+
+    #[wasm_bindgen(unchecked_return_type = "Command[]")]
+    pub fn commands(&self) -> Result<JsValue, JsError> {
+        serde_wasm_bindgen::to_value(self.viewer.scene().pose().commands())
+            .map_err(|e| JsError::new(&e.to_string()))
+    }
+    pub fn warnings(&self) -> Vec<String> {
+        self.viewer.scene().pose().warnings().to_vec()
+    }
+    #[wasm_bindgen(getter,js_name=hasPhysics)]
+    pub fn has_physics(&self) -> bool {
+        self.viewer.scene().pose().has_physics()
+    }
+    pub fn play(&mut self, id: &str, priority: u32) -> Result<(), JsError> {
+        self.viewer
+            .scene_mut()
+            .pose_mut()
+            .play(id, priority)
+            .map_err(error)
+    }
+    pub fn stop(&mut self, kind: &str) -> Result<(), JsError> {
+        self.viewer.scene_mut().pose_mut().stop(kind).map_err(error)
     }
 
     /// A detached snapshot, in model order.

@@ -80,3 +80,19 @@ aside option:checked {background:#ffdae4; color:#742143}
   header h1 img {display:none}
   #tools:not([hidden]) {gap:5px}
 }
+
+[hidden] {display:none!important}
+#studio {position:absolute; top:12px; left:12px; box-shadow:0 2px 0 #efc6d2}
+#studio[aria-expanded=true] {background:var(--berry);color:white}
+#panel {
+  position:absolute; top:58px; left:12px; width:min(268px,calc(100% - 24px));
+  max-height:calc(100% - 70px); background:#fffaf7f7;
+  border:1px solid var(--line); border-radius:18px; box-shadow:0 6px 20px #63394d1a;
+}
+#panel select {min-height:0; min-width:0; padding:6px}
+#commands label {display:flex; gap:8px; align-items:center; margin:6px 0}
+#commands button {padding:4px 10px; font-size:18px}
+#panel summary {cursor:pointer; color:var(--berry)}
+#inspect {margin-top:6px; width:100%}
+#layers div {display:flex; justify-content:space-between; font:14px/1.8 system-ui; font-variant-numeric:tabular-nums}
+#warnings small {white-space:pre-wrap; overflow-wrap:anywhere}

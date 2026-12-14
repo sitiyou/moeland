@@ -1,4 +1,4 @@
-import { references } from "./pkg/moeland_web.js";
+import { references, companions } from "./pkg/moeland_web.js";
 
 export async function readModel(files, signal) {
   const manifests = files.filter(f => f.name.endsWith(".model3.json"));
@@ -7,7 +7,10 @@ export async function readModel(files, signal) {
   const root = manifest.webkitRelativePath.slice(0, -manifest.name.length);
   const index = new Map(files.map(f => [f.webkitRelativePath, f]));
   signal?.throwIfAborted();
-  const names = references(new Uint8Array(await manifest.arrayBuffer()));
+  if (manifest.size > 8 * 1024 ** 2) throw Error("清单超过 8 MiB");
+  const json = new Uint8Array(await manifest.arrayBuffer());
+  const graphics = references(json);
+  const names = [...graphics, ...companions(json)];
   const sources=names.map(name => {
     const file = index.get(root + name);
     if (!file) throw Error("缺少文件 " + name);
@@ -15,12 +18,13 @@ export async function readModel(files, signal) {
   });
   if (sources.reduce((sum, f) => sum + f.size, 0) > 512 * 1024 ** 2)
     throw Error("模型及贴图文件合计超过 512 MiB");
-  const [moc, ...textures] = await Promise.all(sources.map(async file => {
+  const data = await Promise.all(sources.map(async file => {
     signal?.throwIfAborted();
     const bytes = new Uint8Array(await file.arrayBuffer());
     signal?.throwIfAborted();
     return bytes;
   }));
 
-  return { name: manifest.name.replace(/\.model3\.json$/, ""), moc, textures };
+  return { name: manifest.name.replace(/\.model3\.json$/, ""), moc: data[0],
+    textures: data.slice(1, graphics.length), bundle: [json, ...data.slice(graphics.length)] };
 }

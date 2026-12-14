@@ -18,7 +18,7 @@
 - 桌面用 wayland-client 与 wayland-protocols-wlr 直接绑定 [layer-shell](https://wayland.app/protocols/wlr-layer-shell-unstable-v1)。先提交空表面，等待 configure 并确认，再创建 Vulkan 呈现链。原生句柄只在桌面入口转换，GPU Surface 早于 Wayland 对象释放。未来多输出、定时器和 IPC 同时接入时评估 calloop 与 Smithay Client Toolkit。
 - egui 允许在同一目标上附加一次 UI 绘制。对当前小菜单，接入成本主要是指针坐标和重绘。iced 与 Slint 可以在独立设置窗口阶段按输入法、键盘导航、无障碍、主题和 GPU 共用能力重新评估。当前没有 GTK、外部菜单程序或 WebView。ayagami-render 的依赖树含 winit，moeland 自己不启动 winit 事件循环。
 - 桌面与网页分别显式要求 Vulkan、WebGPU。两端使用预乘透明度与 RGBA8/BGRA8 Unorm。WebGL2、软件渲染等后端需要单独的测试与选择入口。
-- 参考 [Ayagami 的支持列表](https://github.com/AyagamiDev/ayagami#status) 和本地已锁定的版本。项目只接入了驱动和渲染器。物理还需接线，动作、表情、Pose 需要补充播放逻辑并实测。
+- 参考 [Ayagami 的支持列表](https://github.com/AyagamiDev/ayagami#status) 和本地已锁定的版本。驱动、渲染与物理由 Ayagami 提供，动作、表情和部件混合在 scene 层实现。
 
 ## Rust 调用
 
@@ -28,6 +28,7 @@
 use moeland_scene::{ModelData, Scene};
 
 let mut scene = Scene::new(&device, &queue, ModelData {
+    bundle: None, // 只加载几何与贴图
     moc: &moc_bytes,
     textures: &texture_files,
 })?;
@@ -81,18 +82,24 @@ player.free();
 
 调用者持有时钟。Wayland 使用单调时钟与 wl_surface.frame，网页使用 requestAnimationFrame。暂停或隐藏后重新建立时间基准。调用 `advance` 不会自动提交 GPU 帧，手动修改、尺寸变化和菜单输入仍需调用 `draw`。自动参数不变时无需重画。若只需 CPU 采样，可通过 `Pose::from_model` 从 Ayagami 模型创建独立姿势，见 [check-poses](../crates/scene/examples/check-poses.rs)。
 
-- 跟踪只接收桌面输入区或网页 Canvas 内的坐标。宿主把向下为正的像素 Y 转为向上为正的视线。鼠标离开时回正。头部使用对应方向可用范围的 65%，眼球使用完整范围，以指数平滑减小跳变。
-- 自动驱动识别 ParamAngleX/Y、ParamEyeBallX/Y、ParamEyeOpen、ParamEyeLOpen、ParamEyeROpen 和 ParamBreath。眨眼在睁眼默认值与 0 之间插值，避免进入某些转换模型的负数特殊表情。呼吸和眨眼是程序生成的周期变化，尚未读取模型自定义动作或物理。
+- 跟踪只接收桌面输入区或网页 Canvas 内的坐标。宿主把向下为正的像素 Y 转为向上为正的视线。鼠标离开时回正。头部使用对应方向可用范围的 65%，身体 25%，眼球使用完整范围，以指数平滑减小跳变。
+- 自动驱动识别 ParamAngleX/Y、ParamEyeBallX/Y、ParamEyeOpen、ParamEyeLOpen、ParamEyeROpen 和 ParamBreath。眨眼在睁眼默认值与 0 之间插值，避免进入某些转换模型的负数特殊表情。呼吸和眨眼是程序生成的周期变化。
 - [预览页](../web/app.js) 展示时间推进与内置菜单，[调参台](../web/editor.js) 展示纯 DOM 控制。后者不推进时间，便于独立观察单个参数。
 
-## 下一步接口草案
+## 模型资源与播放
 
-| 需求 | 共享层 | 桌面 | 网页 |
-|---|---|---|---|
-| 动作与表情 | 可枚举的模型能力、带类型的命令与播放完成事件 | 菜单与未来的 IPC 都发相同命令 | 方法、事件与自定义 DOM |
-| 隐藏与暂停 | 分开维护可见性与时间推进，复显时重设时间基准 | 空输入区域，保留菜单与恢复入口 | 宿主处理页面可见性 |
-| 模型切换 | 成功构建后交换实例，丢弃过期加载结果 | 目录索引、后台读盘 | File、URL 或应用缓存 |
-| 扩展输入 | 统一逻辑像素和设备像素 | 合成器全局指针扩展按能力启用 | 多点触屏 |
-| 设备丢失 | 用可重新获取的源数据和参数快照重建 | 重新创建 Surface，保留命名空间 | 通知组件重建或提示用户 |
+`companions(manifestBytes)` 返回去重、排序后的 physics3、motion3、exp3、pose3 引用。Rust 的 ModelData.bundle 接收以清单为首项、后续按该顺序排列的字节数组。JS 的 create 第五个参数和 replace 第三个参数接受同样的数组。仅使用 MOC 和贴图时省略此项。缺文件、格式错误、非法路径、非法物理顶点或不支持的物理通道会拒绝载入。未绑定的动作或表情目标通过 warnings() 报告。
 
-这些接口尚未实现。等第二个实际调用场景出现后再提取抽象。文件选择、退出进程、系统托盘、窗口定位及全局指针权限保留在宿主。
+```js
+const { moc, textures, bundle } = await readModel(files);
+const player = await Moeland.create(canvas, moc, textures, false, bundle);
+const action = player.commands().find(c => c.kind === "motion");
+if (action) player.play(action.id, 1);
+// 在宿主的时钟中调用 advance 和 draw
+player.stop("motion");
+```
+
+- 命令 ID 按清单组和索引生成，作用域为同一清单。motion/Emote/0、expression/0、outfit/0 分别选择一个动作、表情、衣装。播放优先级为无符号整数，同层低优先级请求返回错误，等优先级允许中断。动作重播从头开始，表情重复选择保持当前混合。stop 接受 motion、expression 和 outfit。
+- 时间按 1/120 秒累计采样，处理顺序为跟踪和周期动画、动作、表情和衣装、物理、手动锁定。锁定参数也参与物理输入。parameters() 的 layers 记录各层处理后的值。网页「演出」面板可查看。只播放清单提供的动画数据，未实现语音或游戏脚本。
+- 动作支持线性、三次贝塞尔、阶梯与反向阶梯，按曲线、清单、文件、默认 0.2 秒的顺序选择过渡时长。循环遵循 Meta.Loop。表情支持 Add、Multiply、Overwrite。互斥部件采用先隐后显的近似过渡，Link 同步。衣装直接选取整数档位，避免从 0 切到 3 时经过中间服装。
+- 物理采用 Ayagami compatible 模式，输入支持 X、Angle，输出支持 Angle。参数执行结果、误差和缺失绑定见[验证记录](validation.md)。

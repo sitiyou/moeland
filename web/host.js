@@ -11,13 +11,13 @@ export function modelHost(canvas, menu) {
     pending = request;
     const { signal } = request;
     try {
-      const { name, moc, textures } = await readModel(files, signal);
+      const { name, moc, textures, bundle } = await readModel(files, signal);
       if (creating) await Promise.allSettled([creating]);
       signal.throwIfAborted();
       if (active) {
-        active.replace(moc, textures);
+        active.replace(moc, textures, bundle);
       } else {
-        creating = Moeland.create(canvas, moc, textures, menu);
+        creating = Moeland.create(canvas, moc, textures, menu, bundle);
         const candidate = await creating;
         if (signal.aborted) {
           candidate.free();

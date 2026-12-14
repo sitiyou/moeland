@@ -1,42 +1,118 @@
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "PascalCase", default)]
+pub(crate) struct Wardrobe {
+    pub outfits: Vec<String>,
+}
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
-struct Manifest {
-    version: u32,
-    file_references: References,
+pub(crate) struct Group {
+    pub name: String,
+    pub ids: Vec<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(crate) struct Clip {
+    pub file: String,
+    pub name: Option<String>,
+    pub fade_in_time: Option<f32>,
+    pub fade_out_time: Option<f32>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
-struct References {
+pub(crate) struct Manifest {
+    #[serde(default)]
+    pub waifuland: Wardrobe,
+    #[serde(default)]
+    pub groups: Vec<Group>,
+    version: u32,
+    pub file_references: References,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(crate) struct References {
+    pub physics: Option<String>,
+    pub pose: Option<String>,
+    #[serde(default)]
+    pub motions: BTreeMap<String, Vec<Clip>>,
+    #[serde(default)]
+    pub expressions: Vec<Clip>,
     moc: String,
     textures: Vec<String>,
 }
 
+pub(crate) fn parse<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    Ok(serde_json::from_slice(
+        bytes.strip_prefix(&[239, 187, 191]).unwrap_or(bytes),
+    )?)
+}
+
+fn validate(path: &str) -> Result<String> {
+    let name = path.trim_start_matches("./");
+    ensure!(
+        !name.contains([':', '\\', '\0']) && name.split('/').all(|p| !matches!(p, "" | "." | "..")),
+        "invalid asset path {path:?}"
+    );
+    Ok(name.to_owned())
+}
+
+impl Manifest {
+    pub fn load(json: &[u8]) -> Result<Self> {
+        let mut m: Manifest = parse(json).context("invalid model3.json")?;
+        ensure!(m.version == 3, "unsupported model version {}", m.version);
+        let r = &mut m.file_references;
+        ensure!(!r.textures.is_empty(), "missing textures");
+        for p in std::iter::once(&mut r.moc)
+            .chain(&mut r.textures)
+            .chain(&mut r.physics)
+            .chain(&mut r.pose)
+            .chain(
+                r.motions
+                    .values_mut()
+                    .flatten()
+                    .chain(&mut r.expressions)
+                    .map(|c| &mut c.file),
+            )
+        {
+            *p = validate(p)?;
+        }
+        Ok(m)
+    }
+    pub fn companions(&self) -> Vec<String> {
+        let r = &self.file_references;
+        let mut files: Vec<_> = r
+            .physics
+            .iter()
+            .chain(&r.pose)
+            .chain(
+                r.motions
+                    .values()
+                    .flatten()
+                    .chain(&r.expressions)
+                    .map(|c| &c.file),
+            )
+            .cloned()
+            .collect();
+        files.sort();
+        files.dedup();
+        files
+    }
+}
+
 /// Ordered MOC and texture paths, relative to the model manifest.
 pub fn references(json: &[u8]) -> Result<Vec<String>> {
-    let manifest: Manifest = serde_json::from_slice(json).context("invalid model3.json")?;
-    ensure!(
-        manifest.version == 3,
-        "unsupported model version {}",
-        manifest.version
-    );
-    let References { moc, textures } = manifest.file_references;
-    ensure!(!textures.is_empty(), "missing textures");
-    std::iter::once(moc)
-        .chain(textures)
-        .map(|path| {
-            let name = path.trim_start_matches("./");
-            ensure!(
-                !name.contains([':', '\\', '\0'])
-                    && name.split('/').all(|part| !matches!(part, "" | "." | "..")),
-                "invalid asset path {path:?}"
-            );
-            Ok(name.to_owned())
-        })
-        .collect()
+    let r = Manifest::load(json)?.file_references;
+    Ok(std::iter::once(r.moc).chain(r.textures).collect())
+}
+
+/// Distinct physics, pose, motion and expression JSON files in bundle order.
+pub fn companions(json: &[u8]) -> Result<Vec<String>> {
+    Ok(Manifest::load(json)?.companions())
 }
 
 /// Examine headers before Ayagami allocates any decoded images or GPU textures.

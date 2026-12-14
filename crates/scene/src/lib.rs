@@ -1,8 +1,12 @@
 #![recursion_limit = "256"]
 //! Ayagami renderer with no windowing, UI, filesystem or scheduling dependencies of its own.
 mod assets;
+mod motion;
+mod physics;
+mod playback;
 mod pose;
-pub use assets::references;
+pub use assets::{companions, references};
+pub use playback::Command;
 pub use pose::{Parameter, Pose};
 
 use anyhow::{Context, Result, ensure};
@@ -15,8 +19,20 @@ use glam::{Affine2, UVec2, Vec2, vec2};
 use std::sync::Arc;
 
 pub struct ModelData<'a> {
+    pub bundle: Option<&'a [Vec<u8>]>,
     pub moc: &'a [u8],
     pub textures: &'a [Vec<u8>],
+}
+
+impl ModelData<'_> {
+    pub fn pose(&self) -> Result<Pose> {
+        let mut moc = self.moc;
+        let model = ParsedModel::load(&mut moc)?;
+        match self.bundle {
+            Some(b) => Pose::from_bundle(&model, b),
+            None => Pose::from_model(&model),
+        }
+    }
 }
 
 pub struct Scene {
@@ -28,7 +44,11 @@ pub struct Scene {
 
 impl Scene {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, data: ModelData<'_>) -> Result<Self> {
-        let ModelData { mut moc, textures } = data;
+        let ModelData {
+            mut moc,
+            textures,
+            bundle,
+        } = data;
         assets::texture_budget(textures, device.limits().max_texture_dimension_2d)?;
         let model = ParsedModel::load(&mut moc).context("loading MOC3")?;
         let canvas = model.canvas_properties();
@@ -48,7 +68,10 @@ impl Scene {
                 mesh.id()
             );
         }
-        let pose = Pose::from_model(&model)?;
+        let pose = match bundle {
+            Some(b) => Pose::from_bundle(&model, b)?,
+            None => Pose::from_model(&model)?,
+        };
         let mut renderer = ModelRenderer::new(device.clone(), queue.clone())?;
         let textures = textures.iter().map(Vec::as_slice).collect::<Vec<_>>();
         let model = Arc::new(model);
@@ -60,6 +83,14 @@ impl Scene {
             canvas,
             model,
         })
+    }
+
+    pub fn clipped_meshes(&self) -> usize {
+        self.model
+            .artmeshes()
+            .into_iter()
+            .filter(|m| m.clips().into_iter().next().is_some())
+            .count()
     }
 
     pub fn pose(&self) -> &Pose {
@@ -141,6 +172,8 @@ impl Scene {
         let driver = self.renderer.driver();
         self.pose
             .apply(|id, value| Ok(driver.set_param_by_id(id, value)?))?;
+        self.pose
+            .apply_parts(|id, v| Ok(driver.set_part_opacity_by_id(id, v)?))?;
         self.renderer.prepare(encoder, &options);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

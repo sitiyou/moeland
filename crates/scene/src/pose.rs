@@ -1,7 +1,16 @@
+use crate::{Command, assets::Manifest, physics::Rig, playback::Playback};
 use anyhow::{Context, Result, ensure};
 use ayagami::core::{Model, Param};
 use glam::Vec2;
 use serde::Serialize;
+
+#[derive(Clone, Debug, Serialize, Default)]
+pub struct Layers {
+    pub tracking: f32,
+    pub motion: f32,
+    pub expression: f32,
+    pub physics: f32,
+}
 
 /// A snapshot in model units. A pinned value takes priority over automatic animation.
 #[derive(Clone, Debug, Serialize)]
@@ -12,6 +21,7 @@ pub struct Parameter {
     pub default: f32,
     pub value: f32,
     pub pinned: bool,
+    pub layers: Layers,
     #[serde(skip)]
     dirty: bool,
 }
@@ -29,6 +39,12 @@ impl Parameter {
             default,
             value: default,
             pinned: false,
+            layers: Layers {
+                tracking: default,
+                motion: default,
+                expression: default,
+                physics: default,
+            },
             dirty: false,
         })
     }
@@ -44,6 +60,8 @@ impl Parameter {
         let amount = match self.id.as_str() {
             "ParamAngleX" => direction.x * 0.65,
             "ParamAngleY" => direction.y * 0.65,
+            "ParamBodyAngleX" => direction.x * 0.25,
+            "ParamBodyAngleY" => direction.y * 0.25,
             "ParamEyeBallX" => direction.x,
             "ParamEyeBallY" => direction.y,
             _ => return None,
@@ -64,6 +82,11 @@ pub struct Pose {
     look: Vec2,
     target: Vec2,
     paused: bool,
+    tick: u64,
+    playback: Playback,
+    rig: Option<Rig>,
+    values: Vec<f32>,
+    parts: Vec<f32>,
 }
 
 impl Pose {
@@ -86,7 +109,76 @@ impl Pose {
             look: Vec2::ZERO,
             target: Vec2::ZERO,
             paused: false,
+            tick: 0,
+            playback: Playback::default(),
+            rig: None,
+            values: vec![],
+            parts: vec![],
         }
+    }
+
+    /// The bundle begins with the manifest followed by companions() in order.
+    pub fn from_bundle(model: &impl Model, bundle: &[Vec<u8>]) -> Result<Self> {
+        let mut pose = Self::from_model(model)?;
+        let (manifest, extra) = bundle.split_first().context("missing manifest")?;
+        let m = Manifest::load(manifest)?;
+        let names = m.companions();
+        ensure!(
+            names.len() == extra.len(),
+            "expected {} companion files",
+            names.len()
+        );
+        let files: std::collections::HashMap<_, _> = names
+            .into_iter()
+            .zip(extra.iter().map(Vec::as_slice))
+            .collect();
+        if let Some(path) = &m.file_references.physics {
+            pose.rig = Some(
+                Rig::load(model, &pose.parameters, files[path]).with_context(|| path.clone())?,
+            );
+        }
+        pose.playback = Playback::load(model, &pose.parameters, &m, &files)?;
+        pose.values = pose.playback.defaults.clone();
+        pose.parts = vec![f32::NAN; pose.playback.parts.len()];
+        pose.playback.express(&mut pose.values, 0.);
+        Ok(pose)
+    }
+    pub fn commands(&self) -> &[Command] {
+        &self.playback.commands
+    }
+    pub fn warnings(&self) -> &[String] {
+        &self.playback.warnings
+    }
+    pub fn has_physics(&self) -> bool {
+        self.rig.is_some()
+    }
+    pub fn play(&mut self, id: &str, priority: u32) -> Result<()> {
+        self.playback.play(id, priority)?;
+        self.sample(0.)
+    }
+    pub fn stop(&mut self, kind: &str) -> Result<()> {
+        self.playback.stop(kind)?;
+        self.sample(0.)
+    }
+    pub fn part_opacities(&self) -> impl Iterator<Item = (&str, f32)> {
+        self.playback
+            .parts
+            .iter()
+            .map(String::as_str)
+            .zip(self.values.iter().skip(self.parameters.len()).copied())
+    }
+    pub(crate) fn apply_parts(
+        &mut self,
+        mut set: impl FnMut(&str, f32) -> Result<()>,
+    ) -> Result<()> {
+        for (i, (id, old)) in self.playback.parts.iter().zip(&mut self.parts).enumerate() {
+            let value = self.values[self.parameters.len() + i];
+            if *old != value {
+                set(id, value)?;
+                *old = value;
+            }
+        }
+        Ok(())
     }
 
     pub fn parameters(&self) -> &[Parameter] {
@@ -110,6 +202,9 @@ impl Pose {
         );
         p.pinned = true;
         p.update(value);
+        if let Some(rig) = &mut self.rig {
+            rig.wake();
+        }
         Ok(())
     }
 
@@ -117,6 +212,10 @@ impl Pose {
         let p = self.by_id(id)?;
         p.pinned = false;
         p.update(p.default);
+        p.layers.tracking = p.default;
+        if let Some(rig) = &mut self.rig {
+            rig.wake();
+        }
         Ok(())
     }
 
@@ -143,16 +242,20 @@ impl Pose {
 
     pub fn needs_tick(&self) -> bool {
         !self.paused
-            && self.parameters.iter().any(|p| {
-                !p.pinned
-                    && p.min < p.max
-                    && match p.id.as_str() {
-                        "ParamBreath" | "ParamEyeOpen" | "ParamEyeLOpen" | "ParamEyeROpen" => true,
-                        _ => p
-                            .gaze_value(self.target)
-                            .is_some_and(|v| self.look != self.target || v != p.value),
-                    }
-            })
+            && (self.playback.active()
+                || self.rig.as_ref().is_some_and(Rig::active)
+                || self.parameters.iter().any(|p| {
+                    !p.pinned
+                        && p.min < p.max
+                        && match p.id.as_str() {
+                            "ParamBreath" | "ParamEyeOpen" | "ParamEyeLOpen" | "ParamEyeROpen" => {
+                                true
+                            }
+                            _ => p.gaze_value(self.target).is_some_and(|v| {
+                                self.look != self.target || v != p.layers.tracking
+                            }),
+                        }
+                }))
     }
 
     /// Returns whether automatic parameters changed. Ignore suspended time beyond 100 ms.
@@ -164,33 +267,64 @@ impl Pose {
         if self.paused || seconds == 0. {
             return Ok(false);
         }
-        let dt = seconds.min(0.1);
-        self.elapsed += dt;
-        self.look = self.look.lerp(self.target, -(-dt * 12.).exp_m1() as f32);
+        self.elapsed += seconds.min(0.1);
+        let until = (self.elapsed * 120. + 1e-8).floor() as u64;
+        let mut changed = false;
+        while self.tick < until {
+            self.tick += 1;
+            self.sample(1. / 120.)?;
+            changed |= self.parameters.iter().any(|p| p.dirty)
+                || self
+                    .parts
+                    .iter()
+                    .zip(self.values.iter().skip(self.parameters.len()))
+                    .any(|(a, b)| a != b);
+        }
+        Ok(changed)
+    }
+
+    fn sample(&mut self, dt: f32) -> Result<()> {
+        self.look = self.look.lerp(self.target, -(-dt * 12.).exp_m1());
         if self.look.distance_squared(self.target) < 1e-8 {
             self.look = self.target;
         }
-        let breath = (0.5 - 0.5 * (self.elapsed * std::f64::consts::TAU / 4.).cos()) as f32;
-        let blink = blink_amount(self.elapsed);
-        let mut changed = false;
-        for p in &mut self.parameters {
-            if p.pinned {
-                continue;
-            }
-            let v = match p.id.as_str() {
+        let t = self.tick as f64 / 120.;
+        let breath = (0.5 - 0.5 * (t * std::f64::consts::TAU / 4.).cos()) as f32;
+        let blink = blink_amount(t);
+        self.values.clone_from(&self.playback.defaults);
+        if self.values.is_empty() {
+            self.values.resize(self.parameters.len(), 0.);
+        }
+        for (p, v) in self.parameters.iter_mut().zip(&mut self.values) {
+            *v = match p.id.as_str() {
                 "ParamBreath" => p.toward(breath),
-                // Converted models use negative eye values for special expressions.
                 "ParamEyeOpen" | "ParamEyeLOpen" | "ParamEyeROpen" => {
                     p.default * (1. - blink) + 0_f32.clamp(p.min, p.max) * blink
                 }
-                _ => match p.gaze_value(self.look) {
-                    Some(v) => v,
-                    None => continue,
-                },
+                _ => p.gaze_value(self.look).unwrap_or(p.default),
             };
-            changed |= p.update(v.clamp(p.min, p.max));
+            p.layers.tracking = *v;
         }
-        Ok(changed)
+        self.playback.animate(&mut self.values, dt);
+        for (p, &v) in self.parameters.iter_mut().zip(&self.values) {
+            p.layers.motion = v
+        }
+        self.playback.express(&mut self.values, dt);
+        for (p, v) in self.parameters.iter_mut().zip(&mut self.values) {
+            *v = v.clamp(p.min, p.max);
+            p.layers.expression = *v;
+        }
+        if let Some(rig) = &mut self.rig {
+            rig.step(&self.parameters, &mut self.values, dt)?;
+        }
+        for (p, &v) in self.parameters.iter_mut().zip(&self.values) {
+            ensure!(v.is_finite(), "nonfinite {} output", p.id);
+            p.layers.physics = v;
+            if !p.pinned {
+                p.update(v.clamp(p.min, p.max));
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn apply(&mut self, mut set: impl FnMut(&str, f32) -> Result<()>) -> Result<()> {

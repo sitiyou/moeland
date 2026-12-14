@@ -14,6 +14,16 @@
   </header>
   <section id="stage" aria-label="模型预览">
     <canvas width="640" height="640"></canvas>
+    <button id="studio" aria-expanded="false" aria-controls="panel" hidden>✦ 演出</button>
+    <aside id="panel" hidden>
+      <strong>演出与衣装</strong>
+      <div id="commands"></div>
+      <details><summary>逐层参数</summary>
+        <select id="inspect" aria-label="查看参数"></select>
+        <div id="layers"></div>
+      </details>
+      <details id="warnings" hidden><summary>资源提示</summary><small></small></details>
+    </aside>
     <div id="welcome">
       <div class="mascot"><img src="bunny.svg" width="116" alt=""></div>
       <h2>今天想见谁？</h2>

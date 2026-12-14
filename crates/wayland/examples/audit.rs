@@ -12,6 +12,7 @@ const HEIGHT: u32 = 600;
 const STRIDE: u32 = (WIDTH * 4).next_multiple_of(256);
 const SIZE: [u32; 2] = [WIDTH, HEIGHT];
 
+type Frame = (Vec<[u8; 4]>, Vec<[i32; 4]>, f64);
 struct Audit {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -85,13 +86,7 @@ impl Audit {
         })
     }
 
-    fn render(&mut self, path: &Path, record: &mut Value) -> Result<()> {
-        let start = Instant::now();
-        let files = ModelFiles::read(path)?;
-        record["manifest"] = json!(true);
-        let mut scene = Scene::new(&self.device, &self.queue, files.data())?;
-        record["gpu"] = json!(true);
-        record["load_ms"] = json!(start.elapsed().as_secs_f64() * 1000.);
+    fn frame(&mut self, scene: &mut Scene) -> Result<Frame> {
         let mut encoder = self.device.create_command_encoder(&Default::default());
         scene.encode(&mut encoder, &self.target, 1.)?;
         self.mask.encode(
@@ -118,10 +113,10 @@ impl Audit {
         self.queue.submit([encoder.finish()]);
         let wait = Instant::now();
         self.device.poll(wgpu::PollType::wait_indefinitely())?;
-        record["audit_wait_ms"] = json!(wait.elapsed().as_secs_f64() * 1000.);
+        let waited = wait.elapsed().as_secs_f64() * 1000.;
         rx.recv()??;
         let mask = self.mask.poll(&self.device)?.context("missing mask")?;
-        let alpha: Vec<bool> = self
+        let rgba = self
             .pixels
             .slice(..)
             .get_mapped_range()
@@ -133,16 +128,119 @@ impl Audit {
                     .as_chunks::<4>()
                     .0
                     .iter()
-                    .map(|rgba| rgba[3] > 20)
+                    .copied()
             })
             .collect();
         self.pixels.unmap();
+        Ok((rgba, mask, waited))
+    }
+    fn motions(&mut self, scene: &mut Scene, mut previous: Vec<[u8; 4]>) -> Result<Vec<Value>> {
+        let mut records = vec![];
+        for cmd in scene.pose().commands().to_owned() {
+            let Some(duration) = cmd.duration else {
+                continue;
+            };
+            let mut frames = vec![];
+            let count = (duration * 120.).ceil() as u32;
+            let mut time = 0;
+            for (name, end) in [
+                ("before", 0),
+                ("first", 0),
+                ("middle", count / 2),
+                ("last", count.saturating_sub(1)),
+                ("after", count + 1),
+            ] {
+                if name == "first" {
+                    scene.pose_mut().play(&cmd.id, 1)?;
+                }
+                while time < end {
+                    let step = (end - time).min(12);
+                    scene.pose_mut().advance(step as f64 / 120.)?;
+                    time += step;
+                }
+                let (frame, _, _) = self.frame(scene)?;
+                let mut cells = [0u32; 9];
+                for (i, (a, b)) in frame.iter().zip(&previous).enumerate() {
+                    if a.iter().zip(b).any(|(x, y)| x.abs_diff(*y) > 2) {
+                        let x = i as u32 % WIDTH;
+                        let y = i as u32 / WIDTH;
+                        cells[(y * 3 / HEIGHT * 3 + x * 3 / WIDTH) as usize] += 1;
+                    }
+                }
+                let params: std::collections::BTreeMap<_, _> = scene
+                    .pose()
+                    .parameters()
+                    .iter()
+                    .map(|p| (&p.id, p.value))
+                    .collect();
+                frames.push(json!({"sample":name,"tick":time,"pixels":cells,"parameters":params,"parts":scene.pose().part_opacities().collect::<Vec<_>>()}));
+                previous = frame;
+            }
+            records.push(json!({"id":cmd.id,"frames":frames}));
+        }
+        Ok(records)
+    }
+
+    fn render(&mut self, path: &Path, record: &mut Value) -> Result<()> {
+        let start = Instant::now();
+        let files = ModelFiles::read(path)?;
+        record["manifest"] = json!(true);
+        let mut scene = Scene::new(&self.device, &self.queue, files.data())?;
+        record["gpu"] = json!(true);
+        record["load_ms"] = json!(start.elapsed().as_secs_f64() * 1000.);
+        record["clipped_meshes"] = json!(scene.clipped_meshes());
+        let (rgba, mask, waited) = self.frame(&mut scene)?;
+        record["audit_wait_ms"] = json!(waited);
+        let alpha: Vec<_> = rgba.iter().map(|pixel| pixel[3] > 20).collect();
+
         let opaque = alpha.iter().filter(|&&b| b).count();
         ensure!(opaque > 0, "empty frame");
         record["rendered"] = json!(true);
         record["opaque"] = json!(opaque);
         record["mask"] = compare(&mask, &alpha);
         record["mesh"] = compare(&scene.mesh_bounds(SIZE, 1.), &alpha);
+        let pose = scene.pose_mut();
+        record["warnings"] = json!(pose.warnings());
+        record["physics"] = json!(pose.has_physics());
+        record["commands"] = json!(pose.commands().len());
+        let mut other = files.data().pose()?;
+        let id = pose
+            .commands()
+            .iter()
+            .find(|c| c.kind == "motion")
+            .map(|c| c.id.clone());
+        for p in [&mut *pose, &mut other] {
+            if let Some(id) = &id {
+                p.play(id, 1)?;
+            }
+            p.look_at(0.9, 0.7)?;
+        }
+        for i in 0..60 {
+            if i == 15 {
+                pose.look_at(0., 0.)?;
+                other.look_at(0., 0.)?;
+            }
+            pose.advance(1. / 30.)?;
+            for _ in 0..4 {
+                other.advance(1. / 120.)?;
+            }
+            for (a, b) in pose.parameters().iter().zip(other.parameters()) {
+                ensure!(
+                    (a.value - b.value).abs() < 1e-4 && (a.min..=a.max).contains(&a.value),
+                    "time mismatch in {} frame {i}",
+                    a.id
+                );
+            }
+            ensure!(
+                pose.part_opacities().eq(other.part_opacities()),
+                "part mismatch"
+            );
+        }
+        record["consistent"] = json!(true);
+        if std::env::var_os("MOELAND_AUDIT_MOTIONS").is_some() {
+            *scene.pose_mut() = files.data().pose()?;
+            record["motions"] = Value::Array(self.motions(&mut scene, rgba)?);
+        }
         Ok(())
     }
 }

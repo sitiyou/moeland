@@ -1,0 +1,547 @@
+use crate::{
+    Parameter,
+    assets::{self, Manifest},
+    motion::{Motion, Target, Track},
+};
+use anyhow::{Context, Result, bail, ensure};
+use ayagami::core::{Model, Part};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Command {
+    pub id: String,
+    pub label: String,
+    pub kind: &'static str,
+    pub duration: Option<f32>,
+    pub looping: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Expression {
+    parameters: Vec<Operation>,
+    fade_in_time: Option<f32>,
+    fade_out_time: Option<f32>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Operation {
+    id: String,
+    value: f32,
+    #[serde(default)]
+    blend: Blend,
+}
+#[derive(Deserialize, Default, Clone, Copy)]
+enum Blend {
+    #[default]
+    Add,
+    Multiply,
+    Overwrite,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Groups {
+    groups: Vec<Vec<Member>>,
+    fade_in_time: Option<f32>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Member {
+    id: String,
+    #[serde(default)]
+    link: Vec<String>,
+}
+struct Slot {
+    index: usize,
+    links: Vec<usize>,
+}
+struct Exclusive {
+    members: Vec<Slot>,
+    selected: usize,
+    from: usize,
+    age: f32,
+    fade: f32,
+}
+struct Channel {
+    index: usize,
+    track: std::sync::Arc<Track>,
+    blend: Blend,
+    fade_in: f32,
+    fade_out: f32,
+}
+enum Content {
+    Motion(Vec<Channel>),
+    Expression(Vec<(usize, Blend, f32)>),
+    Outfit(usize, usize),
+}
+struct Clip {
+    content: Content,
+    fade_in: f32,
+    fade_out: f32,
+}
+#[derive(Default)]
+struct Layer {
+    selected: Option<usize>,
+    age: f64,
+    priority: u32,
+    // Snapshot the previous layer's affine transform. This also handles
+    // interruption half way through a mix without freezing lower layers.
+    initial: Vec<[f32; 2]>,
+    current: Vec<[f32; 2]>,
+    release: f32,
+}
+const IDENTITY: [f32; 2] = [1., 0.];
+fn weight(t: f32, fade: f32) -> f32 {
+    if fade <= 0. {
+        return 1.;
+    }
+    0.5 - 0.5 * (std::f32::consts::PI * (t / fade).clamp(0., 1.)).cos()
+}
+fn mix(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+fn transform(op: Blend, v: f32) -> [f32; 2] {
+    match op {
+        Blend::Add => [1., v],
+        Blend::Overwrite => [0., v],
+        Blend::Multiply => [v, 0.],
+    }
+}
+impl Layer {
+    fn start(&mut self, id: Option<usize>, priority: u32, clips: &[Clip]) -> Result<()> {
+        ensure!(priority >= self.priority, "lower playback priority");
+        if self.selected == id
+            && id.is_some_and(|i| !matches!(clips[i].content, Content::Motion(_)))
+        {
+            return Ok(());
+        }
+        self.initial.clone_from(&self.current);
+        self.release = self.selected.map_or(0., |i| clips[i].fade_out);
+        self.selected = id;
+        self.age = 0.;
+        self.priority = if id.is_some() { priority } else { 0 };
+        Ok(())
+    }
+    fn update(&mut self, values: &mut [f32], dt: f32, clips: &[Clip], commands: &[Command]) {
+        self.age += dt as f64;
+        let age = self.age as f32;
+        let k = weight(age, self.release);
+        for (out, start) in self.current.iter_mut().zip(&self.initial) {
+            *out = [mix(start[0], 1., k), mix(start[1], 0., k)]
+        }
+        if let Some(i) = self.selected {
+            let clip = &clips[i];
+            let mut apply = |index: usize, to: [f32; 2], alpha: f32| {
+                let v = &mut self.current[index];
+                for j in 0..2 {
+                    // For an interrupted channel, interpolate directly from the
+                    // previous transform. Unused channels fade back independently.
+                    v[j] = mix(self.initial[index][j], to[j], alpha)
+                }
+            };
+            match &clip.content {
+                Content::Motion(curves) => {
+                    let d = commands[i].duration.unwrap();
+                    let looping = commands[i].looping;
+                    let time = if looping { age % d } else { age.min(d) };
+                    for c in curves {
+                        let fade = if looping {
+                            1.
+                        } else {
+                            weight(d - time, c.fade_out)
+                        };
+                        apply(
+                            c.index,
+                            {
+                                let [scale, offset] = transform(c.blend, c.track.sample(time));
+                                [mix(1., scale, fade), offset * fade]
+                            },
+                            weight(age, c.fade_in),
+                        );
+                    }
+                    if !looping && age >= d {
+                        self.selected = None;
+                        self.priority = 0;
+                        self.initial.fill(IDENTITY);
+                    }
+                }
+                Content::Expression(ops) => {
+                    for &(idx, blend, v) in ops {
+                        apply(idx, transform(blend, v), weight(age, clip.fade_in));
+                    }
+                }
+                Content::Outfit(..) => unreachable!(),
+            }
+        }
+        for (value, [scale, offset]) in values.iter_mut().zip(&self.current) {
+            *value = *value * scale + offset
+        }
+    }
+    fn init(size: usize) -> Self {
+        Self {
+            initial: vec![IDENTITY; size],
+            current: vec![IDENTITY; size],
+            ..Default::default()
+        }
+    }
+}
+#[derive(Default)]
+pub(crate) struct Playback {
+    pub commands: Vec<Command>,
+    pub warnings: Vec<String>,
+    clips: Vec<Clip>,
+    motion: Layer,
+    expression: Layer,
+    outfit: Option<(usize, usize)>,
+    pub parts: Vec<String>,
+    pub defaults: Vec<f32>,
+    exclusive: Vec<Exclusive>,
+    dirty: bool,
+}
+fn fade(value: Option<f32>) -> Result<f32> {
+    let v = value.unwrap_or(0.2);
+    ensure!(v.is_finite() && v >= 0., "invalid fade time {v}");
+    Ok(v)
+}
+impl Playback {
+    pub fn load(
+        model: &impl Model,
+        params: &[Parameter],
+        m: &Manifest,
+        files: &HashMap<String, &[u8]>,
+    ) -> Result<Self> {
+        let mut out = Self::default();
+        let r = &m.file_references;
+        let n = params.len();
+        let mut parts = HashMap::new();
+        let mut indices = HashMap::new();
+        for (i, p) in params.iter().enumerate() {
+            indices.insert(p.id.as_str(), i);
+            out.defaults.push(p.default)
+        }
+        for part in model.parts() {
+            let name = part.id().to_string();
+            parts.insert(name.clone(), out.defaults.len());
+            out.parts.push(name);
+            out.defaults.push(1.);
+        }
+        for (group, items) in &r.motions {
+            for (j, item) in items.iter().enumerate() {
+                let file = &item.file;
+                let motion: Motion = assets::parse(files[file]).with_context(|| file.clone())?;
+                let d = motion.meta.duration;
+                ensure!(
+                    motion.version == 3
+                        && d.is_finite()
+                        && d > 0.
+                        && motion.meta.curve_count == motion.curves.len(),
+                    "invalid motion metadata: {file}"
+                );
+                let fi = item.fade_in_time.or(motion.fade_in_time);
+                let fo = item.fade_out_time.or(motion.fade_out_time);
+                let mut channels = vec![];
+                for c in motion.curves {
+                    let mut blend = Blend::Overwrite;
+                    let targets: Vec<usize> = match c.target {
+                        Target::Parameter => {
+                            indices.get(c.id.as_str()).copied().into_iter().collect()
+                        }
+                        Target::PartOpacity => parts.get(&c.id).copied().into_iter().collect(),
+                        Target::Model => match c.id.as_str() {
+                            "Opacity" => {
+                                blend = Blend::Multiply;
+                                (n..out.defaults.len()).collect()
+                            }
+                            "EyeBlink" | "LipSync" => {
+                                blend = if c.id == "EyeBlink" {
+                                    Blend::Multiply
+                                } else {
+                                    Blend::Add
+                                };
+                                m.groups
+                                    .iter()
+                                    .filter(|g| g.name == c.id)
+                                    .flat_map(|g| g.ids.iter())
+                                    .filter_map(|k| indices.get(k.as_str()).copied())
+                                    .collect()
+                            }
+                            _ => bail!("{file}: unsupported model curve {}", c.id),
+                        },
+                    };
+                    if targets.is_empty() {
+                        out.warnings.push(format!("{file}: unbound curve {}", c.id));
+                    }
+                    let track = std::sync::Arc::new(c.segments);
+                    for index in targets {
+                        channels.push(Channel {
+                            index,
+                            track: track.clone(),
+                            blend,
+                            fade_in: fade(c.fade_in_time.or(fi))?,
+                            fade_out: fade(c.fade_out_time.or(fo))?,
+                        });
+                    }
+                }
+                out.push(
+                    Command {
+                        id: format!("motion/{group}/{j}"),
+                        label: format!("{group} {:02}", j + 1),
+                        kind: "motion",
+                        duration: Some(d),
+                        looping: motion.meta.looping,
+                    },
+                    Clip {
+                        content: Content::Motion(channels),
+                        fade_in: fade(fi)?,
+                        fade_out: fade(fo)?,
+                    },
+                );
+            }
+        }
+        for (j, item) in r.expressions.iter().enumerate() {
+            let file = &item.file;
+            let exp: Expression = assets::parse(files[file]).with_context(|| file.clone())?;
+            let mut ops = vec![];
+            for op in exp.parameters {
+                ensure!(op.value.is_finite(), "invalid expression {file}");
+                if let Some(&idx) = indices.get(op.id.as_str()) {
+                    ops.push((idx, op.blend, op.value))
+                } else {
+                    out.warnings
+                        .push(format!("{file}: unbound expression {}", op.id))
+                }
+            }
+            out.push(
+                Command {
+                    id: format!("expression/{j}"),
+                    label: item.name.clone().unwrap_or_else(|| file.clone()),
+                    kind: "expression",
+                    duration: None,
+                    looping: false,
+                },
+                Clip {
+                    content: Content::Expression(ops),
+                    fade_in: fade(item.fade_in_time.or(exp.fade_in_time))?,
+                    fade_out: fade(item.fade_out_time.or(exp.fade_out_time))?,
+                },
+            );
+        }
+        if let Some(file) = &r.pose {
+            let def: Groups = assets::parse(files[file]).with_context(|| file.clone())?;
+            for group in def.groups {
+                let index = |id: &String| {
+                    parts
+                        .get(id)
+                        .copied()
+                        .with_context(|| format!("{file}: unknown part {id}"))
+                };
+                let mut members = vec![];
+                for member in group {
+                    members.push(Slot {
+                        index: index(&member.id)?,
+                        links: member.link.iter().map(index).collect::<Result<_>>()?,
+                    });
+                }
+                ensure!(!members.is_empty(), "empty pose group in {file}");
+                for slot in members.iter().skip(1) {
+                    out.defaults[slot.index] = 0.
+                }
+                out.exclusive.push(Exclusive {
+                    members,
+                    selected: 0,
+                    from: 0,
+                    age: 0.,
+                    fade: fade(def.fade_in_time)?,
+                });
+            }
+        }
+        for (j, label) in m.waifuland.outfits.iter().enumerate() {
+            let &idx = indices
+                .get("ParamOutfit")
+                .context("outfit table without ParamOutfit")?;
+            ensure!(
+                params[idx].min <= j as f32 && params[idx].max >= j as f32,
+                "outfit {j} outside parameter range"
+            );
+            out.push(
+                Command {
+                    id: format!("outfit/{j}"),
+                    label: label.clone(),
+                    kind: "outfit",
+                    duration: None,
+                    looping: false,
+                },
+                Clip {
+                    content: Content::Outfit(idx, j),
+                    fade_in: 0.,
+                    fade_out: 0.,
+                },
+            );
+        }
+        out.motion = Layer::init(out.defaults.len());
+        out.expression = Layer::init(out.defaults.len());
+        Ok(out)
+    }
+    fn push(&mut self, cmd: Command, clip: Clip) {
+        self.commands.push(cmd);
+        self.clips.push(clip)
+    }
+    pub fn play(&mut self, id: &str, priority: u32) -> Result<()> {
+        let i = self
+            .commands
+            .iter()
+            .position(|c| c.id == id)
+            .with_context(|| format!("unknown command {id}"))?;
+        match self.clips[i].content {
+            Content::Motion(_) => self.motion.start(Some(i), priority, &self.clips)?,
+            Content::Expression(_) => self.expression.start(Some(i), priority, &self.clips)?,
+            Content::Outfit(idx, j) => self.outfit = Some((idx, j)),
+        }
+        self.dirty = true;
+        Ok(())
+    }
+    pub fn stop(&mut self, kind: &str) -> Result<()> {
+        match kind {
+            "motion" => self.motion.start(None, u32::MAX, &self.clips)?,
+            "expression" => self.expression.start(None, u32::MAX, &self.clips)?,
+            "outfit" => self.outfit = None,
+            _ => bail!("unknown command type {kind}"),
+        }
+        self.dirty = true;
+        Ok(())
+    }
+    pub fn active(&self) -> bool {
+        self.dirty
+            || self.motion.selected.is_some()
+            || self.motion.age < self.motion.release as f64
+            || self.expression.age < self.expression.release as f64
+            || self
+                .expression
+                .selected
+                .is_some_and(|i| self.expression.age <= self.clips[i].fade_in as f64)
+            || self.exclusive.iter().any(|g| g.age < g.fade)
+    }
+    pub fn animate(&mut self, values: &mut [f32], dt: f32) {
+        self.dirty = false;
+        self.motion.update(values, dt, &self.clips, &self.commands);
+    }
+    pub fn express(&mut self, values: &mut [f32], dt: f32) {
+        self.expression
+            .update(values, dt, &self.clips, &self.commands);
+        if let Some((idx, i)) = self.outfit {
+            values[idx] = i as f32;
+        }
+        for group in &mut self.exclusive {
+            let wanted = group
+                .members
+                .iter()
+                .enumerate()
+                .max_by(|(_, a), (_, b)| values[a.index].total_cmp(&values[b.index]))
+                .unwrap()
+                .0;
+            if wanted != group.selected {
+                group.from = group.selected;
+                group.selected = wanted;
+                group.age = 0.;
+            }
+            group.age += dt;
+            let k = if group.from == group.selected {
+                1.
+            } else {
+                weight(group.age, group.fade)
+            };
+            // A two-stage dissolve avoids displaying both mutually exclusive arms.
+            for (j, slot) in group.members.iter().enumerate() {
+                let v = if j == group.selected {
+                    (2. * k - 1.).max(0.)
+                } else if j == group.from {
+                    (1. - 2. * k).max(0.)
+                } else {
+                    0.
+                };
+                values[slot.index] = v;
+                for &link in &slot.links {
+                    values[link] = v;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn expression_priority_interruption_and_wardrobe() {
+        let mut p = Playback {
+            expression: Layer::init(2),
+            ..Default::default()
+        };
+        for (id, content) in [
+            ("smile", Content::Expression(vec![(0, Blend::Add, 2.)])),
+            ("sad", Content::Expression(vec![(0, Blend::Overwrite, -1.)])),
+            ("winter", Content::Outfit(1, 3)),
+        ] {
+            p.push(
+                Command {
+                    id: id.into(),
+                    label: "same label".into(),
+                    kind: "test",
+                    duration: None,
+                    looping: false,
+                },
+                Clip {
+                    content,
+                    fade_in: 0.2,
+                    fade_out: 0.2,
+                },
+            );
+        }
+        let sample = |p: &mut Playback, dt| {
+            let mut v = [1., 0.];
+            p.express(&mut v, dt);
+            v
+        };
+        p.play("smile", 3).unwrap();
+        assert_eq!(sample(&mut p, 0.1), [2., 0.]);
+        assert!(p.play("sad", 2).is_err());
+        p.play("smile", 3).unwrap();
+        p.play("winter", 1).unwrap();
+        assert_eq!(sample(&mut p, 0.1), [3., 3.]);
+        p.play("sad", 4).unwrap();
+        assert_eq!(sample(&mut p, 0.), [3., 3.]);
+        assert!((sample(&mut p, 0.1)[0] - 1.).abs() < 1e-5);
+        assert_eq!(sample(&mut p, 0.1), [-1., 3.]);
+        p.stop("expression").unwrap();
+        assert_eq!(sample(&mut p, 0.2), [1., 3.]);
+    }
+    #[test]
+    fn exclusive_parts_and_links() {
+        let mut p = Playback::default();
+        p.exclusive.push(Exclusive {
+            members: vec![
+                Slot {
+                    index: 0,
+                    links: vec![2],
+                },
+                Slot {
+                    index: 1,
+                    links: vec![],
+                },
+            ],
+            from: 0,
+            selected: 0,
+            fade: 0.3,
+            age: 0.,
+        });
+        for i in 0..60 {
+            let mut parts = [0., 1., 0.];
+            p.express(&mut parts, 1. / 120.);
+            assert_eq!(parts[0], parts[2]);
+            assert_eq!(parts[0] * parts[1], 0.);
+            if i == 59 {
+                assert_eq!(parts[1], 1.);
+            }
+        }
+    }
+}

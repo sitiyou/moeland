@@ -35,6 +35,7 @@ function tick(now) {
     const dt = previous === undefined ? 0 : (now - previous) / 1000;
     previous = now;
     if (viewer.advance(dt)) viewer.draw();
+    inspect(now);
     wake();
   } catch (error) { report(error); }
 }
@@ -91,6 +92,7 @@ async function load(files) {
     const result = await (files ? host.load(files) : host.recover());
     stop();
     viewer = result.player;
+    setupPanel();
     resize();
     byId("welcome").hidden = true;
     byId("tools").hidden = false;
@@ -153,3 +155,66 @@ try {
   status.textContent = "滚轮缩放 · 右键打开菜单";
   open.disabled = false;
 } catch (error) { report(error); }
+
+let sampledAt = -Infinity;
+function inspect(now = Infinity) {
+  if (!viewer || byId("panel").hidden || !byId("inspect").closest("details").open ||
+      now - sampledAt < 100) return;
+  sampledAt = performance.now();
+  const p = viewer.parameters().find(p => p.id === byId("inspect").value);
+  if (!p) return;
+  const { tracking, motion, expression, physics } = p.layers;
+  byId("layers").replaceChildren(...[
+    ["默认", p.default], ["视线与自动", tracking], ["动作", motion],
+    ["表情与衣装", expression], ["物理", physics], ["最终", p.value],
+  ].map(([label, value]) => {
+    const line = document.createElement("div");
+    const number = document.createElement("b");
+    number.textContent = value.toFixed(4);
+    line.append(label, number);
+    return line;
+  }));
+}
+
+function setupPanel() {
+  const commands = viewer.commands();
+  byId("commands").replaceChildren();
+  for (const [kind, title] of [["motion","动作"], ["expression","表情"], ["outfit","衣装"]]) {
+    const list = commands.filter(c => c.kind === kind);
+    if (!list.length) continue;
+    const label = document.createElement("label");
+    const select = document.createElement("select");
+    select.append(new Option("默认", ""), ...list.map(c =>
+      new Option(c.label + (c.looping ? " ↻" : ""), c.id)));
+    const replay = document.createElement("button");
+    replay.textContent = "↻";
+    replay.setAttribute("aria-label", "重播" + title);
+    replay.hidden = kind !== "motion";
+    const apply = () => {
+      try {
+        if (select.value) viewer.play(select.value, 1);
+        else viewer.stop(kind);
+        draw();
+        inspect();
+      } catch (error) { report(error); }
+    };
+    select.onchange = replay.onclick = apply;
+    label.append(title, select, replay);
+    byId("commands").append(label);
+  }
+  if (!commands.length) byId("commands").textContent = "模型没有动作、表情或衣装";
+  const warnings = viewer.warnings();
+  byId("warnings").hidden = !warnings.length;
+  byId("warnings").querySelector("small").textContent = warnings.join("\n");
+  byId("inspect").replaceChildren(...viewer.parameters().map(p => new Option(p.id, p.id)));
+  byId("studio").hidden = false;
+  inspect();
+}
+byId("inspect").onchange = () => inspect();
+byId("inspect").closest("details").ontoggle = () => inspect();
+byId("studio").onclick = () => {
+  const panel = byId("panel");
+  panel.hidden = !panel.hidden;
+  byId("studio").setAttribute("aria-expanded", String(!panel.hidden));
+  inspect();
+};
