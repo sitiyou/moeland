@@ -31,6 +31,7 @@ pub struct Controls {
     steps: i32,
     surface_zoom_limit: Option<f32>,
     bounds: Option<[i32; 4]>,
+    action_hovered: bool,
     pub quit: bool,
     pub hidden: bool,
     pub catalog: crate::Catalog,
@@ -143,6 +144,18 @@ impl Controls {
         }
     }
 
+    pub fn pointer_gone(&mut self) -> bool {
+        if !self.is_open() {
+            return false;
+        }
+        self.events.push(Event::PointerGone);
+        true
+    }
+
+    pub fn menu_action_hovered(&self) -> bool {
+        self.is_open() && self.action_hovered
+    }
+
     pub fn menu_bounds(&self) -> Option<[i32; 4]> {
         self.bounds
     }
@@ -253,7 +266,7 @@ impl Controls {
                 let rect =
                     Rect::from_min_size(min + vec2(9., 54. + index as f32 * 36.), vec2(194., 34.));
                 let response = ui.interact(rect, ui.id().with(index), Sense::click());
-                if response.hovered() {
+                if button_hovered(ui, rect) {
                     painter.rect_filled(rect, 10, blush);
                 }
                 let at = rect.left_center();
@@ -283,6 +296,7 @@ impl Controls {
             bounds = None;
             output.shapes.clear();
         }
+        self.action_hovered = output.platform_output.cursor_icon == egui::CursorIcon::PointingHand;
         self.bounds = bounds;
         output
     }
@@ -290,6 +304,16 @@ impl Controls {
     pub(crate) fn context(&self) -> &Context {
         &self.context
     }
+}
+
+// The panel can appear or change pages under a stationary pointer. egui's
+// Response::hovered uses the previous frame, which can be stale while paused.
+pub(super) fn button_hovered(ui: &egui::Ui, rect: Rect) -> bool {
+    let hovered = ui.input(|i| i.pointer.hover_pos().is_some_and(|p| rect.contains(p)));
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    hovered
 }
 
 pub(super) const INK: Color = Color::from_rgb(85, 53, 69);
@@ -439,6 +463,45 @@ mod tests {
             );
             assert_eq!(state.menu_bounds(), Some(expected));
         }
+    }
+
+    #[test]
+    fn cursor_tracks_visible_buttons_even_when_paused() {
+        let mut state = Controls::default();
+        state
+            .catalog
+            .add("Models", vec![("First".into(), vec!["load".into()])]);
+        let render = |state: &mut Controls| {
+            let _ = state.layout(
+                Viewport {
+                    logical: [420, 600],
+                    scale: 1.,
+                },
+                true,
+                &mut true,
+            );
+        };
+        // Clamping the menu can place its first row under a stationary pointer.
+        state.menu(308., 392.);
+        state.pointer(308., 392., None);
+        render(&mut state);
+        assert!(state.menu_action_hovered());
+        state.pointer(280., 340., None);
+        render(&mut state);
+        assert!(!state.menu_action_hovered());
+        for pressed in [None, Some(true), Some(false)] {
+            state.pointer(380., 346., pressed);
+            render(&mut state);
+            assert!(state.menu_action_hovered());
+        }
+        render(&mut state);
+        assert!(!state.menu_action_hovered());
+        state.pointer(300., 388., None);
+        render(&mut state);
+        assert!(state.menu_action_hovered());
+        assert!(state.pointer_gone());
+        render(&mut state);
+        assert!(!state.menu_action_hovered());
     }
 
     #[test]

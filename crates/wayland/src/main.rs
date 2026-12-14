@@ -1,10 +1,12 @@
 mod crop;
+mod cursor;
 mod desktop;
 mod library;
 mod placement;
 mod tray;
 use anyhow::{Context, Result, ensure};
 use crop::Crop;
+use cursor::{CursorManager, Pointer};
 use desktop::Desktop;
 use ksni::blocking::TrayMethods;
 use moeland::ModelFiles;
@@ -83,6 +85,7 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         .bind(&qh, 1..=1, ())
         .context("wp_fractional_scale_v1 required")?;
     let mut app = App {
+        cursors: cursor::bind(&globals, &qh)?,
         scale: 1.,
         ..Default::default()
     };
@@ -339,9 +342,14 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         if !desktop.hidden && !app.controls.is_open() {
             app.placement.keep_reachable(&model_region);
         }
-        let bounds = if desktop.locked || desktop.hidden {
+        let inactive = desktop.locked || desktop.hidden;
+        let dragging = app.placement.dragging();
+        if let Some(pointer) = &mut app.pointer {
+            pointer.update(inactive, dragging, &app.controls);
+        }
+        let bounds = if inactive {
             Vec::new()
-        } else if app.placement.dragging() {
+        } else if dragging {
             // Hyprland can end the grab if a fast move leaves the old alpha mask.
             vec![[0, 0, work[0] as i32, work[1] as i32]]
         } else {
@@ -463,12 +471,19 @@ struct App {
     tick: bool,
     pending: bool,
     gaze: Option<[f32; 2]>,
-    pointer: Option<wl_pointer::WlPointer>,
+    cursors: Option<CursorManager>,
+    pointer: Option<Pointer>,
     position: [f32; 2],
     controls: Controls,
 }
 
 impl App {
+    fn pointer_left(&mut self) {
+        self.placement.end();
+        self.gaze = Some([0., 0.]);
+        self.dirty |= self.controls.pointer_gone();
+    }
+
     // The menu shares the model surface. Make space only while it is open,
     // without changing the position the user chose or the zoom anchor.
     fn origin(&self) -> [i32; 2] {
@@ -608,9 +623,10 @@ impl Dispatch<wl_seat::WlSeat, ()> for App {
         } = event
         {
             if caps.contains(wl_seat::Capability::Pointer) {
-                app.pointer.get_or_insert_with(|| seat.get_pointer(qh, ()));
+                app.pointer
+                    .get_or_insert_with(|| Pointer::new(seat, app.cursors.as_ref(), qh));
             } else if let Some(pointer) = app.pointer.take() {
-                app.placement.end();
+                app.pointer_left();
                 pointer.release();
             }
         }
@@ -641,7 +657,7 @@ fn gaze([x, y]: [f32; 2], size: [u32; 2]) -> [f32; 2] {
 impl Dispatch<wl_pointer::WlPointer, ()> for App {
     fn event(
         app: &mut Self,
-        _: &wl_pointer::WlPointer,
+        device: &wl_pointer::WlPointer,
         event: wl_pointer::Event,
         _: &(),
         _: &Connection,
@@ -649,7 +665,18 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
     ) {
         use wl_pointer::{Axis::VerticalScroll, ButtonState::Pressed, Event};
         let [x, y] = Placement::local(app.origin(), app.position);
+        let Some(pointer) = app.pointer.as_mut().filter(|p| &p.device == device) else {
+            return;
+        };
+        if let Event::Enter { serial, .. } = event {
+            pointer.enter(serial);
+        }
         match event {
+            Event::Leave { .. } => {
+                pointer.leave();
+                app.pointer_left();
+                return;
+            }
             Event::Enter {
                 surface_x,
                 surface_y,
@@ -672,11 +699,6 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
                 }
                 app.controls.pointer(local[0], local[1], None);
             }
-            Event::Leave { .. } => {
-                app.placement.end();
-                app.gaze = Some([0., 0.]);
-                return;
-            }
             Event::Button {
                 button: 0x111,
                 state: WEnum::Value(Pressed),
@@ -684,6 +706,11 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
             } if !app.placement.dragging() => {
                 app.controls.menu(x, y);
                 app.open_catalog = app.controls.is_open();
+                if app.open_catalog {
+                    // Making room for the menu may have shifted the surface.
+                    let [x, y] = Placement::local(app.origin(), app.position);
+                    app.controls.pointer(x, y, None);
+                }
             }
             Event::Button {
                 button: 0x110,

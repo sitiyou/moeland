@@ -1,5 +1,5 @@
 //! One panel with drill-down navigation so opening the library never widens the surface.
-use super::menu::{BERRY, INK};
+use super::menu::{BERRY, INK, button_hovered};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Ui, pos2, vec2};
 
 #[derive(Default)]
@@ -60,7 +60,7 @@ impl Catalog {
                 ui.id().with(("catalog", self.group, self.page, id)),
                 Sense::click(),
             );
-            if r.hovered() || accent {
+            if button_hovered(ui, rect) || accent {
                 p.rect_filled(rect, 10, Color32::from_rgb(255, 228, 235));
             }
             let mut label = text.to_owned();
