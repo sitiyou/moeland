@@ -9,6 +9,7 @@ use std::{
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
+    pub pipewire: crate::video::Settings,
     pub interaction: moeland_scene::InteractionSettings,
     pub model: Option<PathBuf>,
     pub library: Option<PathBuf>,

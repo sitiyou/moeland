@@ -9,6 +9,7 @@ mod thumbnails;
 mod touch;
 mod tracking;
 mod tray;
+mod video;
 use anyhow::{Context, Result, ensure};
 use crop::Crop;
 use cursor::{CursorManager, Pointer};
@@ -329,6 +330,17 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
             viewport.set_destination(crop.size[0], crop.size[1]);
             app.dirty = true;
         }
+        if let Some(video) = &mut desktop.video
+            && let Err(error) = video.update(&mut viewer, app.dirty, desktop.hidden)
+        {
+            let reason = format!("OBS: {error:#}");
+            eprintln!("{reason}");
+            desktop.video = None;
+            desktop.video_error = Some(reason.clone());
+            desktop.catalog(&mut app, viewer.scene().pose())?;
+            app.controls.catalog.report_error(reason);
+            app.dirty = true;
+        }
         if app.dirty {
             app.controls.hidden = desktop.hidden;
             if let Err(error) = viewer.draw_with_camera(&mut app.controls, Some(camera)) {
@@ -497,10 +509,13 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         }
         conn.flush()?;
         if let Some(guard) = queue.prepare_read() {
-            let mut events = [
+            let mut events = vec![
                 PollFd::from_borrowed_fd(guard.connection_fd(), PollFlags::IN),
                 PollFd::new(&server.listener, PollFlags::IN),
             ];
+            if let Some(video) = &desktop.video {
+                events.push(PollFd::from_borrowed_fd(video.fd(), PollFlags::IN));
+            }
             let timeout = refresh
                 .then(|| interval.saturating_sub(last_damage.elapsed()))
                 .into_iter()
@@ -515,6 +530,7 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
                         .preview_delay()
                         .filter(|_| viewer.scene().preview_id().is_none()),
                 )
+                .chain(desktop.video.as_ref().and_then(video::Output::delay))
                 .min()
                 .map(|wait| rustix::event::Timespec {
                     tv_sec: 0,
@@ -559,6 +575,9 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         desktop.migration = Some(reason);
         desktop.output = Some(name.clone());
         app.restart = true;
+    }
+    if let Some(video) = &mut desktop.video {
+        video.reset();
     }
     desktop.zoom = app.controls.steps();
     desktop.pose = Some(viewer.into_pose());

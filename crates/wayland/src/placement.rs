@@ -357,6 +357,20 @@ impl Placement {
         }
     }
 
+    /// Set a saved desktop framing without moving the pointer.
+    pub fn place(&mut self, origin: [i32; 2], zoom: f32) -> anyhow::Result<()> {
+        let mut next = Self::initial(self.work);
+        next.resize(self.work, zoom);
+        anyhow::ensure!(
+            (0..2).all(|i| next.constrain(i, origin[i]) == origin[i]),
+            "canvas must intersect the output"
+        );
+        next.origin = origin;
+        next.remember_center();
+        *self = next;
+        Ok(())
+    }
+
     pub fn restore(&mut self) {
         self.end();
         self.request_alignment();

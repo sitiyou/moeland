@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 use std::{path::PathBuf, time::Instant};
 
 pub struct Desktop {
+    pub video: Option<crate::video::Output>,
+    pub video_error: Option<String>,
     pub bindings: crate::bindings::Bindings,
     pub recovering: bool,
     pub config: Config,
@@ -29,6 +31,7 @@ pub struct Desktop {
 impl Desktop {
     pub fn new(config: Config, path: PathBuf) -> Result<Self> {
         config.interaction.validate()?;
+        config.pipewire.validate()?;
         let start = Instant::now();
         let path = path
             .canonicalize()
@@ -44,6 +47,12 @@ impl Desktop {
             "model outside indexed library"
         );
         Ok(Self {
+            video: config
+                .pipewire
+                .enabled
+                .then(|| crate::video::Output::open(config.pipewire))
+                .transpose()?,
+            video_error: None,
             bindings: crate::bindings::Bindings::read(Config::directory()?.join("bindings.json"))?,
             recovering: false,
             library,
@@ -76,6 +85,9 @@ impl Desktop {
             self.enable(scene.pose_mut())?;
             self.bindings.apply(&path, scene.pose_mut())
         })?;
+        if let Some(video) = &mut self.video {
+            video.reset();
+        }
         app.touch = Default::default();
         self.path = path;
         self.warn(viewer.scene().pose());
@@ -113,6 +125,7 @@ impl Desktop {
                     .collect();
                 return Ok(
                     json!({"model":self.path,"indexed":self.library.models.len(),"hidden":self.hidden,"locked":self.locked,
+                    "pipewire":self.video.as_ref().map(crate::video::Output::status), "pipewire_error":self.video_error,
                     "paused":pose.paused(),"elapsed":pose.elapsed(),"physics":pose.has_physics(),"warnings":pose.warnings(),"selected":pose.selected(),
                     "output":self.output,"migration":self.migration,"scale":app.scale,"origin":app.origin(),
                     "menu":menu,"preview":preview,"reaction":pose.interaction(),"contact":pose.contact_zone(),
@@ -120,7 +133,7 @@ impl Desktop {
                     "cursor_units":app.tracking.as_ref().map(|cursor| cursor.units()),
                     "gaze":app.tracking.as_ref().map_or("local", |cursor| cursor.status()),
                     "canvas":app.placement.canvas,"canvas_origin":app.placement.origin,
-                    "logical":viewer.viewport().logical,"buffer":viewer.viewport().buffer(u32::MAX)?,"zoom":app.controls.zoom(),"first_submit_ms":self.first,
+                    "logical":viewer.viewport().logical,"buffer":viewer.viewport().buffer(u32::MAX)?,"zoom":app.controls.zoom(),"zoom_steps":app.controls.steps(),"first_submit_ms":self.first,
                     "switch_ms":self.switches,"frame_ms":percentiles,"frames":times.len()}),
                 );
             }
@@ -189,6 +202,36 @@ impl Desktop {
             ["stop", kind] => pose.stop(kind)?,
             ["set", id, v] => pose.set_parameter(id, v.parse()?)?,
             ["reset", id] => pose.reset_parameter(id)?,
+            ["place", x, y, steps] => {
+                let origin = [x.parse()?, y.parse()?];
+                let steps = steps.parse()?;
+                let previous = app.controls.steps();
+                app.controls.set_steps(steps);
+                if app.controls.steps() != steps {
+                    app.controls.set_steps(previous);
+                    bail!("zoom steps out of range");
+                }
+                if let Err(e) = app.placement.place(origin, app.controls.zoom()) {
+                    app.controls.set_steps(previous);
+                    return Err(e);
+                }
+                app.controls.close();
+                app.touch = Default::default();
+            }
+            ["pipewire", value] => {
+                let enabled = match value {
+                    "on" => true,
+                    "off" => false,
+                    _ => bail!("expected pipewire on|off"),
+                };
+                if enabled && self.video.is_none() {
+                    self.video = Some(crate::video::Output::open(self.config.pipewire)?);
+                } else if !enabled {
+                    self.video = None;
+                }
+                self.video_error = None;
+                self.catalog(app, pose)?;
+            }
             ["pause"] => pose.set_paused(true),
             ["resume"] => pose.set_paused(false),
             ["lock"] | ["hide"] => {
@@ -261,6 +304,14 @@ impl Desktop {
                 ("锁定穿透".into(), vec!["lock".into()]),
                 ("隐藏角色".into(), vec!["hide".into()]),
                 ("刷新模型库".into(), vec!["refresh".into()]),
+                if self.video.is_some() {
+                    (
+                        "关闭 OBS 输出".into(),
+                        vec!["pipewire".into(), "off".into()],
+                    )
+                } else {
+                    ("开启 OBS 输出".into(), vec!["pipewire".into(), "on".into()])
+                },
             ],
         );
         menu.add(

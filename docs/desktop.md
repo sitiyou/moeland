@@ -18,6 +18,29 @@ tray = false
 
 命令行参数优先于 model。配置了 library 时，启动模型也必须在该库的索引中。配置文件可省略。使用 tray 时需要会话 D-Bus 与 StatusNotifierWatcher。托盘左键恢复显示、解除穿透并将越界的画布移回屏幕，菜单也能操作播放和可见性。字体默认通过 fc-match 选取，指定文件时使用第一张字体。启动检查中文菜单与日文样例的字形。配置、索引或加载错误会显示原因。
 
+## OBS 透明人物源
+
+1. 在桌面右击人物，选择「更多 → 桌面 → 开启 OBS 输出」，或执行 `target/release/moelandctl pipewire on`。
+2. 在装有 [obs-pwvideo](https://github.com/hoshinolina/obs-pwvideo) 的 OBS 中，点「来源」下方的「+」，添加 **PipeWire Video**。在 **Source** 下拉框里选 **moeland**。请使用这一插件提供的来源，窗口采集列表只列出普通窗口。
+3. 在 OBS 内移动、缩放或裁剪这个来源。若同时采集包含桌面人物的整块屏幕，人物可能出现两次。可以把底层来源改为游戏窗口。
+4. 用同一菜单关闭输出，或执行 `target/release/moelandctl pipewire off` 移除节点。
+
+OBS 看到的是完整模型画布，保留模型自带的留白。视线、物理、动作和确认的表情、衣装与桌面共用同一个姿势。角色在桌面上的拖动和缩放不改变 OBS 构图，菜单、缩略图和悬停预览只显示在桌面。暂停保留静态画面，隐藏角色时视频源也会变成全透明，显示后恢复。切换模型或显示器可继续使用原节点。
+
+默认关闭。菜单和 IPC 开关只影响本次运行。需要自定义时，在配置文件末尾加上这一节，改为 `enabled = true` 可在启动时发布节点。
+
+```toml
+[pipewire]
+enabled = false
+width = 768
+height = 1080
+fps = 30
+```
+
+宽高各限 64 到 4096，总像素数上限 8,294,400，目标帧率 1 到 60。输出为预乘 alpha 的 RGBA8。有人订阅时按需单独渲染并异步回读到共享内存，静止帧复用上次回读。提高分辨率或帧率会增加 GPU 和内存带宽开销。最后一个接收端断开后释放这组输出缓冲。
+
+节点以 `Stream/Output/Video` 和 `Production` 发布，同一 PipeWire 会话中有权限的其他客户端也能读取。无需桌面录屏授权。可用 `moelandctl status` 检查 `pipewire`。关闭时值为 `null`，发布后包含节点 ID、尺寸、目标帧率、`streaming` 和已排队的 `frames`。没有接收端时 `streaming` 为 `false`。注册失败直接返回错误。运行中服务断开会停止输出，`pipewire_error` 保留原因，服务恢复后可再次手动开启。
+
 ## 互动设置
 
 可在配置文件末尾写入默认值。菜单「更多 → 互动设置」和 `moelandctl interaction` 改变本次进程中的设置，切换模型后仍生效。
@@ -123,6 +146,8 @@ ctl=target/release/moelandctl
 | status / parameters / commands | 读取当前输出、资源提示、暂停与性能、逐层参数或可选命令 |
 | list [关键词] / refresh | 搜索相对路径，或重新索引清单。当前模型仍存在时保持选中。刷新失败保留原索引 |
 | load 相对路径 / reload | 选取列表中的完整 ID 或重载当前模型。新场景创建成功后交换 |
+| pipewire on / pipewire off | 发布或关闭 OBS 人物源 |
+| place X Y ZOOM_STEPS | 用 status 的 canvas_origin 和 zoom_steps 恢复桌面画布位置和缩放档位，允许部分越界。不会移动指针或改变 OBS 构图 |
 | outputs / output 名称 | 列出可用显示器或将当前角色移到指定输出 |
 | play ID [优先级] / stop 类别 | 播放动作、表情、衣装或恢复默认。优先级默认 1 |
 | set 参数 值 / reset 参数 | 手动锁定数值或解除锁定 |

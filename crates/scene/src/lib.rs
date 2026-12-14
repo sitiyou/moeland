@@ -251,6 +251,24 @@ impl Scene {
         self.encode_camera(encoder, target, Camera::centered(zoom))
     }
 
+    /// Render the confirmed pose at full canvas size without advancing animation
+    /// or publishing an unconfirmed picker preview. Submit before the next camera.
+    pub fn encode_committed(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::Texture,
+    ) -> Result<()> {
+        let Some((id, mut preview)) = self.preview.take() else {
+            return self.encode(encoder, target, 1.);
+        };
+        // Both poses cache deltas against the same Ayagami driver.
+        self.pose.invalidate();
+        let result = self.encode(encoder, target, 1.);
+        preview.invalidate();
+        self.preview = Some((id, preview));
+        result
+    }
+
     pub fn encode_camera(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,

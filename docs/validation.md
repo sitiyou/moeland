@@ -1,5 +1,16 @@
 # moeland 验证记录
 
+## PipeWire 与 OBS
+
+2026-12-15 在隔离的 Sway、PipeWire 1.6.12 和 WirePlumber 会话中，用 libobs 33.0.3 加载 obs-pwvideo 0.2.4，读取插件在 OBS 图形线程渲染的 RGBA 像素。测试检查服务不可用时的报错、菜单开关、透明和半透明区域、暂停、悬停试装、确认换装、缩放、部分越界、隐藏恢复、重连、重载、断开后停止出帧和服务退出。另用实际桌面会话的 SetB Model04 模型验证同一插件能订阅并取得带透明度的人物画面。
+
+测试需要 C 编译器、libobs、OpenGL 与 Wayland 开发库、PipeWire、WirePlumber 和 obs-pwvideo。插件位置可通过 `OBS_PWVIDEO_MODULE` 和 `OBS_PWVIDEO_DATA` 指定。用例会主动测试缺少服务和服务断开，两次预期的 PipeWire 报错都会出现在日志中。
+
+```bash
+cargo build --release --locked --bins
+scripts/sway-test.sh python scripts/smoke-pipewire.py target/release/moeland "/path/to/models/SetA - Model01/SetA - Model01.model3.json"
+```
+
 ## 按人物合并后的模型库
 
 三作的 347 份独立导出合并为 28 个人物。SetA 有 13 人、97 个衣装和姿势组合，SetB 有 9 人、39 个组合，SetC 有 6 人、25 个组合。加上 SetD 的 46 人和 Sample，当前共 75 份清单。75 份均通过 Vulkan 非空首帧和时间步长一致性检查。SetC 的 Model09 仍有原始动作 02y 的 Part 引用警告，Sample 的原始动作警告不变。
@@ -30,7 +41,7 @@ scripts/sway-test.sh uv run --no-project --with pillow python scripts/smoke-libr
 | 网格包围框 | 26.845% | 0% | 41.8 |
 | 每 2 × 2 逻辑像素采样一次 | 0.355% | 0.687% | 255.5 |
 
-加载时间中位数 23.56 ms，P95 为 62.04 ms。校验程序为取得完整帧与掩码强制等待 GPU，中位数 0.297 ms，P95 为 0.406 ms，包含完整帧回读。桌面运行时只异步读取打包后的掩码，未完成时保留上一次结果。菜单单独加入输入区域。运动时会有更新延迟，细线和半透明边缘仍可能点不到。非空帧也不能证明模型与原游戏逐像素一致。
+加载时间中位数 23.56 ms，P95 为 62.04 ms。校验程序为取得完整帧与掩码强制等待 GPU，中位数 0.297 ms，P95 为 0.406 ms，包含完整帧回读。未启用视频输出时，桌面输入检测只异步读取打包后的掩码，未完成时保留上一次结果。菜单单独加入输入区域。运动时会有更新延迟，细线和半透明边缘仍可能点不到。非空帧也不能证明模型与原游戏逐像素一致。
 
 ```bash
 cargo build --release --locked --example audit

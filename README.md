@@ -14,7 +14,7 @@
 
 ## Wayland
 
-需要 Rust 1.97+、pkg-config、Wayland 客户端开发库、Vulkan 驱动、中日文字体、Fontconfig 和支持 wl_output v4、wl_shm、wl_subcompositor、wlr-layer-shell、viewporter、fractional-scale 的合成器。在仓库根目录运行，传入一个可信的本地模型清单。
+需要 Rust 1.97+、pkg-config、libclang、PipeWire 1.2+ 和 Wayland 客户端开发库、Vulkan 驱动、中日文字体、Fontconfig 和支持 wl_output v4、wl_shm、wl_subcompositor、wlr-layer-shell、viewporter、fractional-scale 的合成器。在仓库根目录运行，传入一个可信的本地模型清单。
 
 ```bash
 cargo run --locked -- "/path/to/models/Sample/Sample.model3.json"
@@ -23,6 +23,10 @@ cargo run --locked -- "/path/to/models/Sample/Sample.model3.json"
 模型初始显示在右下角，默认画布为 420 × 600 逻辑像素。模型可以放大到 10 倍，超出屏幕后可以拖动查看其他部位。透明图层覆盖整个输出，包括顶栏区域。合成器提供光标位置事件时，鼠标移入透明区域后角色仍会在当前显示器内跟随鼠标，点击继续穿透。按住左键拖动，滚轮缩放。打开菜单后滚轮浏览列表。拖动角色时面板跟随，拖动标题栏可单独调整面板位置，双击标题栏恢复自动排列。右键打开「模型」可浏览头像，悬停查看完整立绘，点击切换。底部可暂停和复位缩放，「更多」里可以选择显示器或退出。终端按 Ctrl+C 也可退出。图层不抢键盘焦点。输入区域合并异步 alpha 掩码与菜单区域。详见[验证记录](docs/validation.md)。
 
 [桌面配置与控制命令](docs/desktop.md) 介绍模型库、托盘和多显示器。开启穿透或隐藏后可用 `moelandctl restore` 恢复。
+
+### OBS 透明人物源
+
+右击人物，进入「更多 → 桌面 → 开启 OBS 输出」。在装有 [obs-pwvideo](https://github.com/hoshinolina/obs-pwvideo) 的 OBS 中添加「PipeWire Video」，选择 `moeland`。也可运行 `target/release/moelandctl pipewire on`。桌面位置、缩放、菜单和未确认的预览不影响视频构图。[输出分辨率、帧率和控制命令](docs/desktop.md#obs-透明人物源)
 
 ## Web
 
