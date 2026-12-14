@@ -13,6 +13,7 @@ cleanup() {
 }
 trap cleanup EXIT
 export XDG_RUNTIME_DIR="$runtime"
+export XDG_STATE_HOME="$runtime/state"
 export XDG_CONFIG_HOME="$runtime/config"
 unset DISPLAY WAYLAND_DISPLAY SWAYSOCK
 printf 'output * mode %s\ninput * events disabled\n' "${MOELAND_MODE:-1280x900}" > "$runtime/config.sway"

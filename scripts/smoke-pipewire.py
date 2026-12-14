@@ -80,6 +80,7 @@ def check(binary, model, stack):
         != 0
     )
     assert ctl("status")["pipewire"] is None
+    assert ctl("status")["remembered_pipewire"] is None
     daemon = start("pipewire")
     wait_for(lambda: (runtime / "pipewire-0").exists())
     start("wireplumber", "-p", "policy")
@@ -154,8 +155,21 @@ def check(binary, model, stack):
     n = ctl("status")["pipewire"]["frames"]
     time.sleep(0.3)
     assert ctl("status")["pipewire"]["frames"] == n
+    for enabled in [True, False, True]:
+        if not enabled:
+            ctl("pipewire", "off")
+        elif ctl("status")["pipewire"] is None:
+            ctl("pipewire", "on")
+        ctl("quit")
+        assert app.wait(timeout=5) == 0
+        app = start(binary)
+        wait_for(lambda: (runtime / "moeland.sock").exists())
+        status = ctl("status")
+        assert status["remembered_pipewire"] == enabled
+        assert (status["pipewire"] is not None) == enabled
     daemon.terminate()
     wait_for(lambda: ctl("status")["pipewire_error"])
+    assert ctl("status")["remembered_pipewire"]
     assert ctl("status")["pipewire"] is None
     ctl("quit")
     assert app.wait(timeout=5) == 0

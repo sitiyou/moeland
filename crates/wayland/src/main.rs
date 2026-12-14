@@ -5,6 +5,7 @@ mod cursor;
 mod desktop;
 mod library;
 mod placement;
+mod session;
 mod thumbnails;
 mod touch;
 mod tracking;
@@ -45,21 +46,31 @@ const SIZE: [u32; 2] = [420, 600];
 
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
-    let arg = args.next();
+    let mut arg = args.next();
+    let transient = arg.as_deref() == Some(std::ffi::OsStr::new("--no-remember"));
+    if transient {
+        arg = args.next();
+    }
     ensure!(args.next().is_none(), "expected one model path");
     if arg.as_deref() == Some(std::ffi::OsStr::new("--help")) {
         println!(
-            "moeland [model.model3.json]   ~/.config/moeland/config.toml\nUse moelandctl --help for control and recovery."
+            "moeland [--no-remember] [model.model3.json]   ~/.config/moeland/config.toml\nUse moelandctl --help for control and recovery."
         );
         return Ok(());
     }
-    let config = library::Config::read()?;
+    let mut config = library::Config::read()?;
+    let server = Server::new()?;
+    let session = session::Session::open(!transient && config.remember.unwrap_or(true))?;
+    if let Some(settings) = session.interaction() {
+        config.interaction.validate()?;
+        config.interaction = settings;
+    }
     let path = arg
         .map(PathBuf::from)
+        .or_else(|| session.model())
         .or_else(|| config.model.clone())
         .context("specify a .model3.json or configure model")?;
-    let server = Server::new()?;
-    let mut desktop = Desktop::new(config, path)?;
+    let mut desktop = Desktop::new(config, path, session)?;
     if desktop.locked {
         server.available()?;
     }
@@ -105,12 +116,25 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         app.outputs.values().all(|(_, name)| !name.is_empty()),
         "wl_output v4 names required"
     );
+    if desktop.output.is_none()
+        && let Some(saved) = desktop.session.output()
+    {
+        if app.outputs.values().any(|(_, name)| name == saved) {
+            desktop.output = Some(saved.to_owned());
+        } else {
+            let reason =
+                format!("previous display {saved} unavailable, moving to first connected output");
+            eprintln!("{reason}");
+            desktop.migration = Some(reason);
+        }
+    }
     let (&id, (output, name)) = app
         .outputs
         .iter()
         .find(|(_, (_, name))| desktop.output.as_ref().is_none_or(|o| o == name))
         .context("requested output not available")?;
-    desktop.output = Some(name.clone());
+    let screen = name.clone();
+    desktop.output = Some(screen.clone());
     app.active = id;
     if !desktop.config.local_gaze {
         app.tracking =
@@ -152,6 +176,10 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
     ensure!(!work.contains(&0), "empty layer work area");
     app.controls.set_steps(desktop.zoom);
     app.placement.resize(work, app.controls.zoom());
+    desktop
+        .session
+        .restore_view(&screen, &mut app)
+        .context("restoring session.json, use --no-remember to bypass")?;
     let logical = app.placement.size();
 
     work_view.set_destination(work[0] as i32, work[1] as i32);
@@ -217,6 +245,9 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
             .scene_mut()
             .pose_mut()
             .set_paused(desktop.config.paused);
+        desktop
+            .session
+            .restore_look(&desktop.path, viewer.scene_mut())?;
     }
     desktop.enable(viewer.scene_mut().pose_mut())?;
     desktop
@@ -366,6 +397,9 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
                 }
                 return Err(error);
             }
+            if last_camera.is_none() {
+                desktop.session.select(&desktop.path, &screen)?;
+            }
             commit_input = true;
             last_damage = Instant::now();
             last_camera = Some(camera);
@@ -392,8 +426,16 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
                     "play" | "stop" | "interaction" | "bind"
                 );
                 let result = match command[0].as_str() {
-                    "play" => viewer.scene_mut().choose(&command[1]),
-                    "stop" => viewer.scene_mut().clear_choice(&command[1]),
+                    "play" | "stop" => {
+                        let scene = viewer.scene_mut();
+                        let applied = if command[0] == "play" {
+                            scene.choose(&command[1])
+                        } else {
+                            scene.clear_choice(&command[1])
+                        };
+                        applied
+                            .and_then(|()| desktop.session.save_look(&desktop.path, scene.pose()))
+                    }
                     _ => desktop
                         .request(server, &mut app, &mut viewer, command)
                         .map(|_| ()),
@@ -427,6 +469,12 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         }
         if mask_current && !desktop.hidden && !app.controls.is_open() && frame.panel.is_none() {
             app.placement.keep_reachable(&model_region);
+        }
+        if app.controls.zoom() == zoom {
+            desktop.session.track_view(&screen, &app);
+        }
+        if desktop.session.delay() == Some(std::time::Duration::ZERO) {
+            desktop.session.flush()?;
         }
         let inactive = desktop.locked || desktop.hidden;
         let dragging = app.placement.dragging();
@@ -530,6 +578,7 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
                         .preview_delay()
                         .filter(|_| viewer.scene().preview_id().is_none()),
                 )
+                .chain(desktop.session.delay())
                 .chain(desktop.video.as_ref().and_then(video::Output::delay))
                 .min()
                 .map(|wait| rustix::event::Timespec {
@@ -562,6 +611,8 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
             queue.dispatch_pending(&mut app)?;
         }
     }
+    desktop.session.track_view(&screen, &app);
+    desktop.session.flush()?;
     if app.unplugged {
         queue.roundtrip(&mut app)?;
         let name = app

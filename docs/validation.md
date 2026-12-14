@@ -1,5 +1,14 @@
 # moeland 验证记录
 
+## 桌面会话
+
+使用私有的运行、配置和状态目录，在 1280 × 900 Sway 下交替加载Model01和 Model04。通过真实菜单选择衣装后，在另一套衣装的悬停预览中退出。重启检查已确认的衣装、每人独立的表情、部分越界的位置、缩放和互动选项。另检查恢复默认、动作与隐藏状态不跨进程、显式路径优先、临时模式不写会话、旧 ID 标签不符时拒绝载入并保留当前场景。下方 PipeWire 测试覆盖初始关闭、三次重启分别恢复开、关、开，以及服务断开后保留选择。
+
+```bash
+cargo build --release --locked --bins
+scripts/sway-test.sh python scripts/smoke-session.py target/release/moeland "/path/to/models"
+```
+
 ## PipeWire 与 OBS
 
 2026-12-15 在隔离的 Sway、PipeWire 1.6.12 和 WirePlumber 会话中，用 libobs 33.0.3 加载 obs-pwvideo 0.2.4，读取插件在 OBS 图形线程渲染的 RGBA 像素。测试检查服务不可用时的报错、菜单开关、透明和半透明区域、暂停、悬停试装、确认换装、缩放、部分越界、隐藏恢复、重连、重载、断开后停止出帧和服务退出。另用实际桌面会话的 SetB Model04 模型验证同一插件能订阅并取得带透明度的人物画面。

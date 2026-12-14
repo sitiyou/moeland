@@ -24,9 +24,13 @@ cargo run --locked -- "/path/to/models/Sample/Sample.model3.json"
 
 [桌面配置与控制命令](docs/desktop.md) 介绍模型库、托盘和多显示器。开启穿透或隐藏后可用 `moelandctl restore` 恢复。
 
+### 记住上次选择
+
+直接运行 `target/release/moeland` 会打开上次使用的人物，恢复这位角色的表情和衣装，并记住各显示器的位置、缩放和全局互动设置。用 `target/release/moeland --no-remember` 可按配置临时启动，跳过会话读写。[会话文件与恢复规则](docs/desktop.md#记住上次选择)
+
 ### OBS 透明人物源
 
-右击人物，进入「更多 → 桌面 → 开启 OBS 输出」。在装有 [obs-pwvideo](https://github.com/hoshinolina/obs-pwvideo) 的 OBS 中添加「PipeWire Video」，选择 `moeland`。也可运行 `target/release/moelandctl pipewire on`。桌面位置、缩放、菜单和未确认的预览不影响视频构图。[输出分辨率、帧率和控制命令](docs/desktop.md#obs-透明人物源)
+首次启动时 OBS 输出默认关闭，之后记住上次手动设置。右击人物，进入「更多 → 桌面 → 开启 OBS 输出」。在装有 [obs-pwvideo](https://github.com/hoshinolina/obs-pwvideo) 的 OBS 中添加「PipeWire Video」，选择 `moeland`。也可运行 `target/release/moelandctl pipewire on`。桌面位置、缩放、菜单和未确认的预览不影响视频构图。[输出分辨率、帧率和控制命令](docs/desktop.md#obs-透明人物源)
 
 ## Web
 

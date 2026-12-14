@@ -4,7 +4,6 @@ use moeland_scene::Pose;
 use std::{
     collections::BTreeMap,
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -53,20 +52,7 @@ impl Bindings {
         if models == self.models {
             return Ok(());
         }
-        let bytes = serde_json::to_vec_pretty(&models)?;
-        fs::create_dir_all(self.file.parent().context("bindings directory")?)?;
-        let pending = self
-            .file
-            .with_extension(format!("{}.tmp", std::process::id()));
-        let mut f = fs::File::create_new(&pending)?;
-        if let Err(e) = f
-            .write_all(&bytes)
-            .and_then(|()| f.sync_all())
-            .and_then(|()| fs::rename(&pending, &self.file))
-        {
-            fs::remove_file(&pending).with_context(|| format!("saving bindings failed: {e}"))?;
-            return Err(e.into());
-        }
+        crate::session::write_json(&self.file, &models)?;
         self.models = models;
         *pose = next;
         Ok(())

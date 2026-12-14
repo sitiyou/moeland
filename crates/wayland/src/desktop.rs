@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::{path::PathBuf, time::Instant};
 
 pub struct Desktop {
+    pub session: crate::session::Session,
     pub video: Option<crate::video::Output>,
     pub video_error: Option<String>,
     pub bindings: crate::bindings::Bindings,
@@ -29,7 +30,7 @@ pub struct Desktop {
     pub start: Instant,
 }
 impl Desktop {
-    pub fn new(config: Config, path: PathBuf) -> Result<Self> {
+    pub fn new(config: Config, path: PathBuf, session: crate::session::Session) -> Result<Self> {
         config.interaction.validate()?;
         config.pipewire.validate()?;
         let start = Instant::now();
@@ -47,12 +48,13 @@ impl Desktop {
             "model outside indexed library"
         );
         Ok(Self {
-            video: config
-                .pipewire
-                .enabled
+            video: session
+                .pipewire()
+                .unwrap_or(config.pipewire.enabled)
                 .then(|| crate::video::Output::open(config.pipewire))
                 .transpose()?,
             video_error: None,
+            session,
             bindings: crate::bindings::Bindings::read(Config::directory()?.join("bindings.json"))?,
             recovering: false,
             library,
@@ -83,7 +85,12 @@ impl Desktop {
         let assets = ModelFiles::read(&path)?;
         viewer.replace_with(assets.data(), |scene| {
             self.enable(scene.pose_mut())?;
-            self.bindings.apply(&path, scene.pose_mut())
+            self.bindings.apply(&path, scene.pose_mut())?;
+            self.session.restore_look(&path, scene)?;
+            self.session.select(
+                &path,
+                self.output.as_deref().context("missing active output")?,
+            )
         })?;
         if let Some(video) = &mut self.video {
             video.reset();
@@ -91,7 +98,7 @@ impl Desktop {
         app.touch = Default::default();
         self.path = path;
         self.warn(viewer.scene().pose());
-        app.controls.reset_view();
+        app.controls.close();
         app.placement.reset_panel();
         app.controls.catalog = moeland_viewer::Catalog::default();
         app.dirty = true;
@@ -125,6 +132,7 @@ impl Desktop {
                     .collect();
                 return Ok(
                     json!({"model":self.path,"indexed":self.library.models.len(),"hidden":self.hidden,"locked":self.locked,
+                    "session":self.session.file(),"remembered_pipewire":self.session.pipewire(),
                     "pipewire":self.video.as_ref().map(crate::video::Output::status), "pipewire_error":self.video_error,
                     "paused":pose.paused(),"elapsed":pose.elapsed(),"physics":pose.has_physics(),"warnings":pose.warnings(),"selected":pose.selected(),
                     "output":self.output,"migration":self.migration,"scale":app.scale,"origin":app.origin(),
@@ -188,6 +196,7 @@ impl Desktop {
                     _ => bail!("unknown interaction setting {key}"),
                 }
                 next.validate()?;
+                self.session.set_interaction(next)?;
                 self.config.interaction = next;
                 self.enable(pose)?;
                 self.catalog(app, pose)?;
@@ -197,9 +206,15 @@ impl Desktop {
                     .save(&self.path, pose, name, (id != "default").then_some(id))?;
                 self.catalog(app, pose)?;
             }
-            ["play", id] => pose.play(id, 1)?,
-            ["play", id, priority] => pose.play(id, priority.parse()?)?,
-            ["stop", kind] => pose.stop(kind)?,
+            ["play", id] | ["play", id, _] => {
+                let priority = args.get(2).map(|s| s.parse()).transpose()?.unwrap_or(1);
+                pose.play(id, priority)?;
+                self.session.save_look(&self.path, pose)?;
+            }
+            ["stop", kind] => {
+                pose.stop(kind)?;
+                self.session.save_look(&self.path, pose)?;
+            }
             ["set", id, v] => pose.set_parameter(id, v.parse()?)?,
             ["reset", id] => pose.reset_parameter(id)?,
             ["place", x, y, steps] => {
@@ -224,10 +239,12 @@ impl Desktop {
                     "off" => false,
                     _ => bail!("expected pipewire on|off"),
                 };
-                if enabled && self.video.is_none() {
-                    self.video = Some(crate::video::Output::open(self.config.pipewire)?);
-                } else if !enabled {
-                    self.video = None;
+                let next = (enabled && self.video.is_none())
+                    .then(|| crate::video::Output::open(self.config.pipewire))
+                    .transpose()?;
+                self.session.set_pipewire(enabled)?;
+                if !enabled || next.is_some() {
+                    self.video = next;
                 }
                 self.video_error = None;
                 self.catalog(app, pose)?;
@@ -252,7 +269,10 @@ impl Desktop {
                 self.hidden = false;
                 self.locked = false;
             }
-            ["quit"] => app.closed = true,
+            ["quit"] => {
+                self.session.flush()?;
+                app.closed = true;
+            }
             _ => bail!("invalid command or arguments, see moelandctl --help"),
         }
         app.dirty = true;
