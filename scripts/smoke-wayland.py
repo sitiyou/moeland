@@ -69,11 +69,36 @@ def check_crops(folder, start, scale):
     print("maximum crop error", max(errors), flush=True)
 
 
-def check_panel_and_gaze(cli, w, h):
-    def tracking():
+def check_output_gaze(cli, w, h):
+    def tracking(x, y, axis="ParamAngleY"):
+        cursor(x, y)
+        time.sleep(0.55)
         values = json.loads(subprocess.check_output([cli, "parameters"]))
-        return next(p["layers"]["tracking"] for p in values if p["id"] == "ParamAngleY")
+        return next(p["layers"]["tracking"] for p in values if p["id"] == axis)
 
+    # Cross the silhouette once, then change direction twice without ever
+    # re-entering it. This also catches buffer vs logical coordinate mistakes.
+    assert tracking(w - 210, h - 360) > 0.1
+    below = tracking(30, h - 180)
+    above = tracking(30, h - 420)
+    back = tracking(30, h - 180)
+    assert below < -0.1 and above > 0.1 and abs(back - below) < 0.2, (
+        below,
+        above,
+        back,
+    )
+    # Both samples are left of the entire canvas. Turning must continue
+    # across the desktop instead of saturating just outside the portrait.
+    near = tracking(w - 460, h - 300, "ParamAngleX")
+    far = tracking(30, h - 300, "ParamAngleX")
+    assert far < near - 0.2 and near < 0, (far, near)
+    status = json.loads(subprocess.check_output([cli, "status"]))
+    assert status["gaze"] == "output", status
+    assert status["origin"] == [w - 420, h - 600], status
+    print("gaze in transparent area", below, above, back, near, far, flush=True)
+
+
+def check_panel(cli, w, h):
     # Reserve the same strip as a desktop panel, without moving the overlay.
     sway("bar moeland-test position top")
     sway("bar moeland-test height 41")
@@ -87,18 +112,7 @@ def check_panel_and_gaze(cli, w, h):
             time.sleep(0.05)
         else:
             raise AssertionError("test panel did not reserve 41 pixels")
-        for offset, direction in [(360, 1), (240, -1)]:
-            cursor(w - 210, h - offset)
-            time.sleep(0.7)
-            before = tracking()
-            assert before * direction > 0.1, before
-            cursor(30, 90)
-            time.sleep(0.7)
-            after = tracking()
-            assert abs(before - after) < 0.1, (before, after)
-        status = json.loads(subprocess.check_output([cli, "status"]))
-        assert status["origin"] == [w - 420, h - 600], status
-        print("full output and gaze across pointer leave passed", flush=True)
+        check_output_gaze(cli, w, h)
     finally:
         sway("bar moeland-test mode invisible")
         time.sleep(0.25)
@@ -124,7 +138,9 @@ def check(binary, manifest, scale):
         assert before, "blank overlay"
         w, h = (round(v / scale) for v in baseline.size)
         if scale == 1:
-            check_panel_and_gaze(binary.parent / "moelandctl", w, h)
+            check_panel(binary.parent / "moelandctl", w, h)
+        else:
+            check_output_gaze(binary.parent / "moelandctl", w, h)
         x, y = w - 210, h - 360
         cursor(x, y)
         click(3)

@@ -15,6 +15,7 @@ pub struct Config {
     pub tray: bool,
     pub paused: bool,
     pub locked: bool,
+    pub local_gaze: bool,
     pub font: Option<PathBuf>,
 }
 impl Config {

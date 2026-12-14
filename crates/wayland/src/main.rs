@@ -3,6 +3,7 @@ mod cursor;
 mod desktop;
 mod library;
 mod placement;
+mod tracking;
 mod tray;
 use anyhow::{Context, Result, ensure};
 use crop::Crop;
@@ -106,6 +107,9 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         .context("requested output not available")?;
     desktop.output = Some(name.clone());
     app.active = id;
+    if !desktop.config.local_gaze {
+        app.tracking = tracking::OutputCursor::bind(&globals, output, &qh)?;
+    }
     let subcompositor: wl_subcompositor::WlSubcompositor = globals
         .bind(&qh, 1..=1, ())
         .context("wl_subcompositor required")?;
@@ -250,6 +254,7 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
             }
             app.dirty = true;
         }
+        app.update_tracking(desktop.hidden, &qh);
         let pose = viewer.scene_mut().pose_mut();
         if let Some([x, y]) = app.gaze.take() {
             pose.look_at(x, y)?;
@@ -473,6 +478,7 @@ struct App {
     tick: bool,
     pending: bool,
     gaze: Option<[f32; 2]>,
+    tracking: Option<tracking::OutputCursor>,
     cursors: Option<CursorManager>,
     pointer: Option<Pointer>,
     position: [f32; 2],
@@ -480,10 +486,31 @@ struct App {
 }
 
 impl App {
+    fn update_tracking(&mut self, hidden: bool, qh: &QueueHandle<Self>) {
+        let Some(cursor) = &mut self.tracking else {
+            return;
+        };
+        let Some(pointer) = self.pointer.as_ref().filter(|_| !hidden) else {
+            cursor.stop();
+            return;
+        };
+        cursor.start(&pointer.device, qh);
+        if !self.controls.is_open()
+            && !self.placement.dragging()
+            && let Some(point) = cursor.position(self.scale)
+        {
+            self.gaze = Some(gaze(
+                point,
+                self.placement.origin,
+                self.placement.canvas,
+                self.placement.work,
+            ));
+        }
+    }
+
     fn pointer_left(&mut self) {
         self.placement.end();
-        // Leaving the input region (including a gap in the silhouette)
-        // ends interaction but preserves the last gaze target.
+        // Losing pointer focus ends interaction, not output tracking.
         self.dirty |= self.controls.pointer_gone();
     }
 
@@ -629,6 +656,9 @@ impl Dispatch<wl_seat::WlSeat, ()> for App {
                 app.pointer
                     .get_or_insert_with(|| Pointer::new(seat, app.cursors.as_ref(), qh));
             } else if let Some(pointer) = app.pointer.take() {
+                if let Some(cursor) = &mut app.tracking {
+                    cursor.stop();
+                }
                 app.pointer_left();
                 app.gaze = Some([0., 0.]);
                 pointer.release();
@@ -651,11 +681,22 @@ impl Dispatch<wl_callback::WlCallback, ()> for App {
     }
 }
 
-fn gaze([x, y]: [f32; 2], size: [u32; 2]) -> [f32; 2] {
-    [
-        (2. * x / size[0] as f32 - 1.).clamp(-1., 1.),
-        (1. - 2. * y / size[1] as f32).clamp(-1., 1.),
-    ]
+fn gaze(point: [f32; 2], origin: [i32; 2], canvas: [u32; 2], output: [u32; 2]) -> [f32; 2] {
+    let axis = |i: usize| {
+        let half = canvas[i] as f32 * 0.5;
+        let center = origin[i] as f32 + half;
+        let delta = point[i] - center;
+        let edge = if delta < 0. {
+            center
+        } else {
+            output[i] as f32 - center
+        };
+        // Preserve sensitivity at the model centre but spread the remaining
+        // turn over the distance to the output edge, even on a wide display.
+        let reach = edge.max(half);
+        (delta / (half + delta.abs() * (1. - half / reach))).clamp(-1., 1.)
+    };
+    [axis(0), -axis(1)]
 }
 
 impl Dispatch<wl_pointer::WlPointer, ()> for App {
@@ -700,6 +741,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
                 if !app.controls.is_open() {
                     app.gaze = Some(gaze(
                         Placement::local(app.placement.origin, app.position),
+                        [0, 0],
+                        app.placement.canvas,
                         app.placement.canvas,
                     ));
                     return;
@@ -750,8 +793,20 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
 mod tests {
     use super::*;
     #[test]
+    fn gaze_continues_beyond_both_canvas_edges() {
+        let at = |point| gaze(point, [1500, 840], SIZE, [1920, 1440]);
+        let near = at([1400., 800.]);
+        let far = at([700., 400.]);
+        assert!(-1. < far[0] && far[0] < near[0] && near[0] < 0.);
+        assert!(1. > far[1] && far[1] > near[1] && near[1] > 0.);
+        assert_eq!(at([1710., 1140.]), [0., 0.]);
+        assert_eq!(at([0., 0.]), [-1., 1.]);
+        assert_eq!(at([1920., 1440.]), [1., -1.]);
+    }
+
+    #[test]
     fn screen_top_means_look_up() {
-        assert_eq!(gaze([210., 0.], SIZE), [0., 1.]);
-        assert_eq!(gaze([210., 600.], SIZE), [0., -1.]);
+        assert_eq!(gaze([210., 0.], [0, 0], SIZE, SIZE), [0., 1.]);
+        assert_eq!(gaze([210., 600.], [0, 0], SIZE, SIZE), [0., -1.]);
     }
 }

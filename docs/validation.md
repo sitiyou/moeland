@@ -59,10 +59,17 @@ uv run --no-project --with playwright --with pillow python scripts/smoke-scale.p
 
 在隔离 Sway 的 1920 × 1440 输出上暂停 Sample，逐档放大到 10 倍。完整画布达到 4200 × 6000，渲染缓冲区保持在 1920 × 1440 以内。继续放大两次后反向一格，缩放回到约 985%，逐档缩小到 100% 后位置和轮廓尺寸复原。再次放大至 10 倍，虚拟指针向右拖 120、向上拖 80 个逻辑像素，比较平移前后对应的 1600 × 1200 区域，各通道平均误差小于 0.001（满量程 255）。松手后重新抓取并拖回原处，像素完全一致。Chromium 也验证了上限、反向一格和回到 100%。
 
-使用 SetA Model02 在 100%、125%、150%、200% 输出缩放下验证越界拖动与菜单点击。在 100% 下额外加入高 41 像素的顶栏，确认角色位置不变。分别从人物上半部和下半部移入透明区，确认 ParamAngleY 跟踪值保持原方向，变化小于 0.1。
+使用 SetA Model02 在 100%、125%、150%、200% 输出缩放下验证越界拖动与菜单点击。在 100% 下额外加入高 41 像素的顶栏，确认角色位置不变。
+
+### 桌面视线跟踪
+
+在隔离 Sway 中使用四档输出缩放，将指针从人物移到透明区，在透明区上下往返，确认 ParamAngleY 跟踪值随方向改变并复原。再从整个画布左侧移至屏幕左边缘，确认 ParamAngleX 仍继续变化。透明区右击无菜单，回到人物后右击可打开菜单。
+
+在隔离 Hyprland 中，保持 1280 × 720 的全屏输入表面不变。限制输入区后，离开人物即收到 `wl_pointer.leave`。放开输入区则能收到整屏的 `wl_pointer.motion`，也会拦截下层点击。保留人物输入区并启用光标会话后，`leave` 之后继续收到 `position`。通过 Moeland 的 Wayland 请求日志确认仅创建输出源和光标会话，未请求图像会话或图像帧。另在 Sway 验证隐藏时销毁光标会话、显示时重建，以及 `local_gaze = true` 时不绑定捕获接口。
 
 ```bash
 cargo build --locked --bins --example drag-test
+MOELAND_MODE=1920x1440 scripts/sway-test.sh uv run --no-project --with pillow python scripts/smoke-wayland.py "/path/to/models/SetA - Model02/"*.model3.json
 MOELAND_MODE=1920x1440 scripts/sway-test.sh uv run --no-project --with pillow python scripts/smoke-zoom.py "/path/to/models/Sample/Sample.model3.json"
 ```
 
