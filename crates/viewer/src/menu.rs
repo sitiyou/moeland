@@ -1,0 +1,250 @@
+use egui::{
+    Align2, Color32 as Color, Context, Event, FontId, FullOutput, Painter, Pos2, RawInput, Rect,
+    Sense, Stroke, pos2, vec2,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Action {
+    ZoomIn,
+    ZoomOut,
+    Reset,
+    Close,
+    Quit,
+}
+
+const ITEMS: &[(&str, Action)] = &[
+    ("Zoom in", Action::ZoomIn),
+    ("Zoom out", Action::ZoomOut),
+    ("Fit model", Action::Reset),
+    ("Close menu", Action::Close),
+    ("Quit moeland", Action::Quit),
+];
+
+#[derive(Default)]
+pub struct Controls {
+    context: Context,
+    position: Option<Pos2>,
+    events: Vec<Event>,
+    steps: i32,
+    bounds: Option<[i32; 4]>,
+    pub quit: bool,
+}
+
+impl Controls {
+    pub fn zoom(&self) -> f32 {
+        1.1_f32.powi(self.steps)
+    }
+
+    pub fn scroll(&mut self, up: bool) {
+        self.steps = (self.steps + if up { 1 } else { -1 }).clamp(-10, 12);
+    }
+
+    pub fn menu(&mut self, x: f32, y: f32) {
+        self.position = if self.position.is_some() {
+            None
+        } else {
+            Some(pos2(x, y))
+        };
+    }
+
+    pub fn pointer(&mut self, x: f32, y: f32, pressed: Option<bool>) {
+        if self.position.is_none() {
+            return;
+        }
+        let pos = pos2(x, y);
+        self.events.push(Event::PointerMoved(pos));
+        if let Some(pressed) = pressed {
+            self.events.push(Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+        }
+    }
+
+    pub fn menu_bounds(&self) -> Option<[i32; 4]> {
+        self.bounds
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.position.is_some()
+    }
+
+    pub(crate) fn layout(&mut self, width: u32, height: u32, desktop: bool) -> FullOutput {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(width as f32, height as f32));
+        let input = RawInput {
+            screen_rect: Some(screen),
+            events: std::mem::take(&mut self.events),
+            ..Default::default()
+        };
+        let mut action = None;
+        let mut bounds = None;
+        let mut output = self.context.run_ui(input, |ui| {
+            let Some(origin) = self.position else { return };
+            let count = ITEMS.len() - usize::from(!desktop);
+            let size = vec2(212., 62. + 36. * count as f32);
+            let min = origin.min(screen.max - size).max(Pos2::ZERO);
+            let panel = Rect::from_min_size(min, size);
+            bounds = Some([min.x as i32, min.y as i32, size.x as i32, size.y as i32]);
+            let painter = ui.painter();
+            let blush = Color::from_rgb(255, 228, 235);
+            painter.rect_filled(
+                panel.translate(vec2(0., 3.)),
+                18,
+                Color::from_black_alpha(30),
+            );
+            painter.rect_filled(panel, 18, Color::from_rgb(255, 250, 247));
+            painter.rect_stroke(panel, 18, Stroke::new(1.5, blush), egui::StrokeKind::Inside);
+            bunny(painter, min + vec2(28., 29.));
+            painter.text(
+                min + vec2(49., 25.),
+                Align2::LEFT_CENTER,
+                "moeland",
+                FontId::proportional(18.),
+                INK,
+            );
+            let badge = Rect::from_center_size(min + vec2(172., 26.), vec2(54., 24.));
+            painter.rect_filled(badge, 12, blush);
+            painter.text(
+                badge.center(),
+                Align2::CENTER_CENTER,
+                format!("{:.0}%", self.zoom() * 100.),
+                FontId::proportional(13.),
+                BERRY,
+            );
+            painter.line_segment(
+                [min + vec2(16., 48.), min + vec2(196., 48.)],
+                Stroke::new(1., blush),
+            );
+            for (index, &(label, item)) in ITEMS[..count].iter().enumerate() {
+                let rect =
+                    Rect::from_min_size(min + vec2(9., 54. + index as f32 * 36.), vec2(194., 34.));
+                let response = ui.interact(rect, ui.id().with(index), Sense::click());
+                if response.hovered() {
+                    painter.rect_filled(rect, 10, blush);
+                }
+                let at = rect.left_center();
+                icon(painter, at + vec2(20., 0.), item);
+                painter.text(
+                    at + vec2(40., 0.),
+                    Align2::LEFT_CENTER,
+                    label,
+                    FontId::proportional(15.),
+                    if item == Action::Quit { BERRY } else { INK },
+                );
+                if response.clicked() {
+                    action = Some(item);
+                }
+            }
+            if ui.input(|i| {
+                i.pointer.primary_pressed()
+                    && i.pointer.interact_pos().is_some_and(|p| !panel.contains(p))
+            }) {
+                action = Some(Action::Close);
+            }
+        });
+        if let Some(item) = action {
+            match item {
+                Action::ZoomIn => self.scroll(true),
+                Action::ZoomOut => self.scroll(false),
+                Action::Reset => self.steps = 0,
+                Action::Quit => self.quit = true,
+                Action::Close => {}
+            }
+            self.position = None;
+            bounds = None;
+            output.shapes.clear();
+        }
+        self.bounds = bounds;
+        output
+    }
+
+    pub(crate) fn context(&self) -> &Context {
+        &self.context
+    }
+}
+
+const INK: Color = Color::from_rgb(85, 53, 69);
+const BERRY: Color = Color::from_rgb(170, 56, 97);
+
+fn bunny(p: &Painter, c: Pos2) {
+    use egui::epaint::EllipseShape;
+    let pink = Color::from_rgb(251, 142, 165);
+    for sign in [-1., 1.] {
+        let ear = c + vec2(5. * sign, -9.);
+        p.add(EllipseShape::filled(ear, vec2(3.8, 8.), INK).with_angle(sign * 0.25));
+        p.add(EllipseShape::filled(ear, vec2(2.5, 6.6), pink).with_angle(sign * 0.25));
+    }
+    p.add(EllipseShape::filled(c, vec2(13., 10.), INK));
+    p.add(EllipseShape::filled(c, vec2(11.5, 8.5), Color::WHITE));
+    for sign in [-1., 1.] {
+        p.circle_filled(c + vec2(4.5 * sign, -0.8), 1.35, INK);
+        p.circle_filled(c + vec2(7. * sign, 2.5), 1.7, pink);
+        p.line_segment(
+            [c + vec2(0., 1.), c + vec2(1.3 * sign, 2.3)],
+            Stroke::new(1., INK),
+        );
+    }
+}
+
+fn icon(p: &Painter, c: Pos2, item: Action) {
+    let stroke = Stroke::new(1.6, BERRY);
+    let line = |x, y| p.line_segment([c - vec2(x, y), c + vec2(x, y)], stroke);
+    match item {
+        Action::ZoomIn | Action::ZoomOut => {
+            p.circle_stroke(c, 8., stroke);
+            line(3.6, 0.);
+            if item == Action::ZoomIn {
+                line(0., 3.6);
+            }
+        }
+        Action::Close => {
+            line(5., 5.);
+            line(5., -5.);
+        }
+        Action::Reset => {
+            for x in [-7., 7.] {
+                for y in [-7., 7.] {
+                    p.line_segment([c + vec2(x, y), c + vec2(x * 0.4, y)], stroke);
+                    p.line_segment([c + vec2(x, y), c + vec2(x, y * 0.4)], stroke);
+                }
+            }
+        }
+        Action::Quit => {
+            p.circle_stroke(c, 7., stroke);
+            p.line_segment([c + vec2(0., -9.), c + vec2(0., -1.)], stroke);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wheel_reverses_immediately() {
+        let mut state = Controls::default();
+        state.scroll(true);
+        assert!(state.zoom() > 1.);
+        state.scroll(false);
+        assert_eq!(state.zoom(), 1.);
+    }
+
+    #[test]
+    fn clamped_menu_accepts_click_in_both_hosts() {
+        for desktop in [true, false] {
+            let mut state = Controls::default();
+            state.menu(399., 599.);
+            let _ = state.layout(400, 600, desktop);
+            let y = if desktop { 429. } else { 465. };
+            for pressed in [true, false] {
+                state.pointer(310., y, Some(pressed));
+                let _ = state.layout(400, 600, desktop);
+            }
+            assert!(!state.is_open());
+            assert!(state.menu_bounds().is_none());
+            assert!(state.zoom() > 1.);
+        }
+    }
+}

@@ -1,0 +1,58 @@
+:root {
+  font: 15px/1.5 system-ui, sans-serif;
+  color: #63394d;
+  background: #fff9f6;
+  --berry: #aa3861;
+  --line: #f2d5da;
+}
+* {box-sizing:border-box}
+body {
+  margin:0; min-height:100dvh; display:grid; place-items:center;
+  background-image:linear-gradient(90deg,#ffced344 50%,transparent 50%),linear-gradient(#ffced344 50%,transparent 50%);
+  background-size:48px 48px;
+}
+main {
+  width:min(960px,94vw); height:min(850px,94dvh); min-height:440px;
+  display:grid; grid-template-rows:auto 1fr auto; padding:0 16px;
+  border:1px solid var(--line); border-radius:32px; background:#fffdfa;
+  box-shadow:0 6px #f8dbe1,0 20px 55px #aa38611c;
+}
+header,footer,h1,#tools:not([hidden]) {display:flex; align-items:center; gap:10px}
+header,footer {justify-content:space-between; padding:16px 8px}
+h1 {margin:0; font-size:28px; letter-spacing:-1.3px; font-weight:800}
+button {
+  cursor:pointer; color:var(--berry); font:inherit; font-weight:650;
+  padding:7px 15px; background:#ffebef; border:none; border-radius:30px;
+}
+button:hover {background:#ffdae4}
+button:focus-visible {outline:3px solid #cc6d91; outline-offset:3px}
+button:disabled {opacity:.55; cursor:wait}
+#open {color:white; background:#bc466e; box-shadow:0 3px #962a51}
+#open:hover {background:#a63860}
+#stage {
+  position:relative; overflow:hidden; border-radius:20px; border:1px solid var(--line);
+  background:radial-gradient(#f4c3cb 1px,transparent 1.5px) center / 22px 22px,
+    radial-gradient(ellipse,#fffdfa 5%,#ffeff2);
+}
+canvas {display:block; width:100%; height:100%; position:absolute; touch-action:none}
+#welcome {position:absolute; inset:0; align-content:center; text-align:center; pointer-events:none}
+.mascot {position:relative; width:190px; margin:auto; filter:drop-shadow(0 5px 0 #eed2da)}
+.mascot:before,.mascot:after {content:"✦"; color:#e88ba2; font-size:26px; position:absolute; top:42px; left:6px}
+.mascot:after {color:#eaab53; font-size:34px; left:auto; right:0; top:6px}
+h2 {font-size:24px; margin:18px 0 6px}
+p {margin:0 0 4px}
+small {color:#956476}
+footer {min-height:68px; font-size:14px}
+output {overflow-wrap:anywhere; max-height:5em; overflow:auto}
+output.error {color:#a30b36}
+#tools {flex:none}
+#tools button {padding:6px 12px}
+#zoom {min-width:4ch; text-align:center; font-variant-numeric:tabular-nums}
+@media (max-width:550px) {
+  main {padding:0 10px; border-radius:24px}
+  h1 {font-size:21px; gap:5px}
+  h1 img {width:32px}
+  header {padding:14px 2px}
+  #open {font-size:13px; padding:7px 11px}
+  footer {flex-wrap:wrap; justify-content:center; font-size:13px; padding:10px 2px}
+}

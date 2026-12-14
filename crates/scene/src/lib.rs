@@ -1,0 +1,159 @@
+#![recursion_limit = "256"]
+//! Ayagami renderer with no windowing, UI, filesystem or scheduling dependencies of its own.
+mod assets;
+pub use assets::references;
+
+use anyhow::{Context, Result, ensure};
+use ayagami::{
+    core::{ArtMesh, CanvasProperties, Item, Model},
+    file::ParsedModel,
+};
+use ayagami_render::{ModelRenderer, RenderColorspace, RenderOptions};
+use glam::{Affine2, UVec2, Vec2, vec2};
+use std::sync::Arc;
+
+pub struct ModelData<'a> {
+    pub moc: &'a [u8],
+    pub textures: &'a [Vec<u8>],
+}
+
+pub struct Scene {
+    renderer: ModelRenderer<ParsedModel, Arc<ParsedModel>>,
+    canvas: CanvasProperties,
+    model: Arc<ParsedModel>,
+}
+
+impl Scene {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, data: ModelData<'_>) -> Result<Self> {
+        let ModelData { mut moc, textures } = data;
+        let model = ParsedModel::load(&mut moc).context("loading MOC3")?;
+        let canvas = model.canvas_properties();
+        ensure!(
+            canvas.dimensions.is_finite()
+                && canvas.dimensions.min_element() > 0.
+                && canvas.center.is_finite()
+                && canvas.scale.is_finite()
+                && canvas.scale > 0.,
+            "invalid canvas"
+        );
+        for mesh in model.artmeshes() {
+            ensure!(
+                (mesh.texture() as usize) < textures.len(),
+                "missing texture {} for {}",
+                mesh.texture(),
+                mesh.id()
+            );
+        }
+        let mut renderer = ModelRenderer::new(device.clone(), queue.clone())?;
+        let textures = textures.iter().map(Vec::as_slice).collect::<Vec<_>>();
+        let model = Arc::new(model);
+        renderer.load_model(model.clone(), &textures)?;
+
+        Ok(Self {
+            renderer,
+            canvas,
+            model,
+        })
+    }
+
+    pub fn set_parameter(&mut self, id: &str, value: f32) -> Result<()> {
+        ensure!(value.is_finite(), "non-finite parameter {id}");
+        self.renderer.driver().set_param_by_id(id, value)?;
+        Ok(())
+    }
+
+    /// Approximate hit rectangles for the last pose in top-left pixel coordinates.
+    /// Texture alpha and clipping masks can make some of these pixels transparent.
+    pub fn mesh_bounds(&mut self, size: [u32; 2], zoom: f32) -> Vec<[i32; 4]> {
+        let viewport = UVec2::from_array(size).as_vec2();
+        let camera = fit(&self.canvas, viewport, zoom);
+        let driver = self.renderer.driver();
+        self.model
+            .artmeshes()
+            .into_iter()
+            .filter_map(|mesh| {
+                let state = driver.artmesh_state(mesh.uid())?;
+                if !state.visual.visible || state.visual.opacity <= 0. {
+                    return None;
+                }
+                let mut lo = viewport;
+                let mut hi = Vec2::ZERO;
+                for &v in state.vertices {
+                    let p = camera.transform_point2(v * vec2(1., -1.));
+                    let screen = (Vec2::ONE + p * vec2(1., -1.)) * viewport * 0.5;
+                    lo = lo.min(screen);
+                    hi = hi.max(screen);
+                }
+                let a = lo.max(Vec2::ZERO).floor().as_ivec2();
+                let b = hi.min(viewport).ceil().as_ivec2();
+                (b.x > a.x && b.y > a.y).then_some([a.x, a.y, b.x - a.x, b.y - a.y])
+            })
+            .collect()
+    }
+
+    /// Records one transparent frame. The caller submits the encoder and owns presentation.
+    pub fn encode(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::Texture,
+        zoom: f32,
+    ) -> Result<()> {
+        ensure!(zoom.is_finite() && zoom > 0., "invalid zoom");
+        ensure!(
+            matches!(
+                target.format(),
+                wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
+            ) && target.sample_count() == 1
+                && target
+                    .usage()
+                    .contains(wgpu::TextureUsages::RENDER_ATTACHMENT),
+            "expected a single-sample RGBA8/BGRA8 render attachment"
+        );
+        let dims = UVec2::new(target.width(), target.height());
+        let view = target.create_view(&Default::default());
+        let options = RenderOptions {
+            transform: fit(&self.canvas, dims.as_vec2(), zoom),
+            mask_dimensions: dims,
+            colorspace: RenderColorspace::SRgb,
+        };
+        self.renderer.prepare(encoder, &options);
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            self.renderer.render(&mut pass, target.format());
+        }
+        Ok(())
+    }
+}
+
+fn fit(canvas: &CanvasProperties, viewport: Vec2, zoom: f32) -> Affine2 {
+    let fit = (viewport / canvas.dimensions).min_element() * zoom;
+    let ndc = 2. * fit / viewport;
+    let offset = (canvas.center - canvas.dimensions * 0.5) * vec2(1., -1.);
+    Affine2::from_translation(offset * ndc) * Affine2::from_scale(canvas.scale * ndc)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn tall_canvas_fits_without_stretch() {
+        let c = CanvasProperties {
+            dimensions: vec2(100., 200.),
+            center: vec2(50., 100.),
+            scale: 100.,
+        };
+        let fit = fit(&c, Vec2::splat(400.), 1.);
+        assert_eq!(fit.transform_point2(vec2(0.5, 1.)), vec2(0.5, 1.));
+    }
+}

@@ -1,0 +1,16 @@
+[package]
+name = "moeland"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+wgpu.workspace = true
+moeland-scene.workspace = true
+moeland-viewer.workspace = true
+pollster = "0.4"
+wayland-client = { version = "0.31", features = ["system"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+raw-window-handle = "0.6"

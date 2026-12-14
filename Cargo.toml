@@ -1,0 +1,21 @@
+[workspace]
+members = ["crates/scene", "crates/viewer", "crates/wayland", "crates/web"]
+default-members = ["crates/wayland"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.97"
+version = "0.1.0"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1"
+moeland-scene = { path = "crates/scene" }
+moeland-viewer = { path = "crates/viewer" }
+wgpu = "29"
+ayagami = "=0.2.0"
+ayagami-render = "=0.2.0"
+
+[profile.dev]
+debug = 0
