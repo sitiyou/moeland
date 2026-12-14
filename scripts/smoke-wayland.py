@@ -166,11 +166,22 @@ def check(binary, manifest, scale):
         assert left >= 0 and left + width < x and 0 <= top <= h - height
         if scale != 1:
             assert opened["cursor_units"] == "pixels", opened
-        enlarge()
+        cli = binary.parent / "moelandctl"
+        subprocess.run([cli, "pause"], check=True)
+        subprocess.run(
+            [binary.parent / "examples" / "drag-test"],
+            check=True,
+            env=dict(os.environ, MOELAND_TEST_DISPLAY=os.environ["XDG_RUNTIME_DIR"]),
+        )
+        menu_click(152, 366)
+        zoomed = status_now()
+        assert zoomed["menu"][1] == min(h - height, h - 330 - height // 2)
+        assert zoomed["menu"][0] < left
+        menu_click(261, 23)
+        assert status_now()["menu"] is None
         larger = bounds()
         assert larger[1] < before[1], (before, larger)
         cursor(x, y)
-        subprocess.run([binary.parent / "moelandctl", "pause"], check=True)
         time.sleep(0.2)
         with tempfile.TemporaryDirectory() as frames:
             subprocess.run(

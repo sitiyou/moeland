@@ -42,6 +42,8 @@ const fn menu_size(rows: usize) -> [i32; 2] {
 
 impl Controls {
     pub const DESKTOP_MENU_SIZE: [i32; 2] = [288, 392];
+    // The close button begins at x=245, the tab strip at y=47.
+    pub const DESKTOP_TITLE_SIZE: [i32; 2] = [245, 44];
 
     pub fn position_menu(&mut self, pos: [i32; 2]) {
         self.position = Some(pos2(pos[0] as f32, pos[1] as f32));

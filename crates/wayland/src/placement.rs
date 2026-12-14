@@ -1,5 +1,6 @@
 use crate::SIZE;
 use moeland_scene::Camera;
+use moeland_viewer::Controls;
 
 #[derive(Default)]
 pub struct Placement {
@@ -8,6 +9,7 @@ pub struct Placement {
     pub origin: [i32; 2],
     pub canvas: [u32; 2],
     grab: Option<Grab>,
+    panel: Panel,
     // Remember the unclamped centre, including half-pixel positions. Zooming
     // against a screen edge then back out must restore the original location.
     center2: [i32; 2],
@@ -22,7 +24,32 @@ pub struct Frame {
     pub panel: Option<[i32; 2]>,
 }
 
+#[derive(Default)]
+struct Panel {
+    // Never replace the preferred offset when the output temporarily clips it.
+    offset: [i32; 2],
+    manual: bool,
+    realign: bool,
+    last_click: Option<(u32, [f32; 2])>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Hit {
+    Model,
+    Title,
+    Control,
+}
+
+fn near(a: [f32; 2], b: [f32; 2]) -> bool {
+    (a[0] - b[0]).hypot(a[1] - b[1]) <= 4.
+}
+
 enum Grab {
+    Title {
+        start: [f32; 2],
+        offset: [f32; 2],
+        moved: bool,
+    },
     AwaitingPosition,
     Offset([f32; 2]),
 }
@@ -117,7 +144,101 @@ impl Placement {
         self.grab.is_some()
     }
 
+    pub fn dragging_model(&self) -> bool {
+        matches!(self.grab, Some(Grab::Offset(_) | Grab::AwaitingPosition))
+    }
+
+    fn center(&self) -> [i32; 2] {
+        [0, 1].map(|i| self.origin[i] + self.canvas[i] as i32 / 2)
+    }
+
+    fn clamp_panel(&self, position: [i32; 2]) -> [i32; 2] {
+        [0, 1].map(|i| {
+            position[i].clamp(
+                0,
+                (self.work[i] as i32 - Controls::DESKTOP_MENU_SIZE[i]).max(0),
+            )
+        })
+    }
+
+    pub fn panel_origin(&self) -> [i32; 2] {
+        let center = self.center();
+        self.clamp_panel([0, 1].map(|i| center[i] + self.panel.offset[i]))
+    }
+
+    fn attach(&mut self, position: [i32; 2]) {
+        let center = self.center();
+        self.panel.offset = [0, 1].map(|i| position[i] - center[i]);
+    }
+
+    pub fn reset_panel(&mut self) {
+        self.grab = None;
+        self.panel = Panel::default();
+    }
+
+    pub fn open_panel(&mut self, visible: &[[i32; 4]]) -> bool {
+        self.panel.last_click = None;
+        if !self.panel.manual {
+            let Some(position) = self.panel_position(visible) else {
+                return false;
+            };
+            self.attach(position);
+        }
+        self.panel.realign = false;
+        true
+    }
+
+    pub fn request_alignment(&mut self) {
+        self.panel.realign = !self.panel.manual;
+    }
+
+    pub fn needs_alignment(&self) -> bool {
+        self.panel.realign && !self.dragging()
+    }
+
+    pub fn hit(&self, point: [f32; 2], open: bool) -> Hit {
+        let local = Self::local(self.panel_origin(), point);
+        let inside = |size: [i32; 2]| (0..2).all(|i| local[i] >= 0. && local[i] < size[i] as f32);
+        if !open || !inside(Controls::DESKTOP_MENU_SIZE) {
+            Hit::Model
+        } else if inside(Controls::DESKTOP_TITLE_SIZE) {
+            Hit::Title
+        } else {
+            Hit::Control
+        }
+    }
+
+    pub fn begin_title(&mut self, point: [f32; 2]) {
+        self.grab = Some(Grab::Title {
+            start: point,
+            offset: Self::local(self.panel_origin(), point),
+            moved: false,
+        });
+    }
+
+    pub fn release(&mut self, time: u32) {
+        match self.grab.take() {
+            Some(Grab::Title {
+                start,
+                moved: false,
+                ..
+            }) => {
+                if self.panel.last_click.take().is_some_and(|(last, point)| {
+                    time.wrapping_sub(last) <= 400 && near(point, start)
+                }) {
+                    self.panel.manual = false;
+                    self.request_alignment();
+                } else {
+                    self.panel.last_click = Some((time, start));
+                }
+            }
+            Some(Grab::Title { .. }) | None => (),
+            Some(_) => self.request_alignment(),
+        }
+    }
+
     pub fn begin(&mut self, point: [f32; 2]) {
+        self.panel.last_click = None;
         // A compositor may send negative coordinates on enter before the first real motion.
         self.grab = Some(if point.iter().any(|&v| v < 0.) {
             Grab::AwaitingPosition
@@ -128,6 +249,25 @@ impl Placement {
 
     pub fn drag(&mut self, point: [f32; 2]) {
         match self.grab {
+            Some(Grab::Title {
+                start,
+                offset,
+                moved,
+            }) => {
+                if !moved && near(start, point) {
+                    return;
+                }
+                self.grab = Some(Grab::Title {
+                    start,
+                    offset,
+                    moved: true,
+                });
+                let position = [0, 1].map(|i| (point[i] - offset[i]).round() as i32);
+                self.attach(self.clamp_panel(position));
+                self.panel.manual = true;
+                self.panel.realign = false;
+                self.panel.last_click = None;
+            }
             Some(Grab::Offset(offset)) => {
                 self.origin = std::array::from_fn(|i| {
                     self.constrain(i, (point[i] - offset[i]).round() as i32)
@@ -147,10 +287,10 @@ impl Placement {
 
     /// Use the last visible input silhouette, already clipped to the output.
     /// Take this measurement once so a preview cannot move its own button.
-    pub fn panel_position(&self, visible: &[[i32; 4]]) -> Option<[i32; 2]> {
+    fn panel_position(&self, visible: &[[i32; 4]]) -> Option<[i32; 2]> {
         const GAP: i32 = 16;
         let [width, height] = self.work.map(|v| v as i32);
-        let [w, h] = moeland_viewer::Controls::DESKTOP_MENU_SIZE;
+        let [w, h] = Controls::DESKTOP_MENU_SIZE;
         let center = self.origin[1] + self.canvas[1] as i32 / 2;
         let y = (center - h / 2).clamp(0, (height - h).max(0));
         // Ignore hair or clothing beyond the panel's vertical span. For a
@@ -176,26 +316,32 @@ impl Placement {
 
     /// Fit the visible model and its panel in a single buffer. Changing the
     /// panel never changes the model's anchor, scale or off-screen crop.
-    pub fn frame(&self, zoom: f32, panel: Option<[i32; 2]>) -> Frame {
+    pub fn frame(&self, zoom: f32, panel_open: bool) -> Frame {
         let view = self.viewport_origin();
         let size = self.size();
-        let Some(panel) = panel else {
+        if !panel_open {
             return Frame {
                 origin: view,
                 size,
                 camera: self.camera(zoom),
                 panel: None,
             };
-        };
+        }
+        let panel = self.panel_origin();
         let work = self.work.map(|v| v as i32);
-        let [w, h] = moeland_viewer::Controls::DESKTOP_MENU_SIZE;
-        // The output can be resized while the panel is open.
-        let panel = [0, 1].map(|i| panel[i].clamp(0, (work[i] - [w, h][i]).max(0)));
-        let origin = [0, 1].map(|i| view[i].max(0).min(panel[i]));
-        let size = [0, 1].map(|i| {
-            let end = (view[i] + size[i] as i32).max(panel[i] + [w, h][i]);
-            (end.min(work[i]) - origin[i]) as u32
-        });
+        let [w, h] = Controls::DESKTOP_MENU_SIZE;
+        // A fixed viewport during a grab avoids reallocating the swap chain
+        // and alpha mask for every pointer event. Crop again on release.
+        let (origin, size) = if self.dragging() {
+            ([0, 0], self.work)
+        } else {
+            let origin = [0, 1].map(|i| view[i].max(0).min(panel[i]));
+            let size = [0, 1].map(|i| {
+                let end = (view[i] + size[i] as i32).max(panel[i] + [w, h][i]);
+                (end.min(work[i]) - origin[i]) as u32
+            });
+            (origin, size)
+        };
         let camera = Camera {
             extent: [0, 1].map(|i| self.canvas[i] as f32 / size[i] as f32 * zoom.min(1.)),
             offset: [0, 1].map(|i| {
@@ -213,6 +359,7 @@ impl Placement {
 
     pub fn restore(&mut self) {
         self.end();
+        self.request_alignment();
         if self.overflow.contains(&true) {
             let limit = self.limit();
             self.origin = std::array::from_fn(|i| {
@@ -264,6 +411,9 @@ impl Placement {
     }
 
     pub fn end(&mut self) {
+        if self.dragging() {
+            self.request_alignment();
+        }
         self.grab = None;
     }
 }
@@ -329,11 +479,9 @@ mod tests {
         assert_eq!(Placement::local(p.origin, [24., 475.]), [279., 60.]);
         p.keep_reachable(&mask);
         assert_eq!(p.origin, [-255, 415]);
-        let frame = p.frame(1., p.panel_position(&[[0, 475, 25, 20]]));
-        assert_eq!(
-            frame.origin,
-            [0, 500 - moeland_viewer::Controls::DESKTOP_MENU_SIZE[1]]
-        );
+        assert!(p.open_panel(&[[0, 475, 25, 20]]));
+        let frame = p.frame(1., true);
+        assert_eq!(frame.origin, [0, 500 - Controls::DESKTOP_MENU_SIZE[1]]);
         assert_eq!(frame.panel.unwrap(), [41, 0]);
         assert_eq!(p.origin, [-255, 415]);
         p.restore();
@@ -341,19 +489,53 @@ mod tests {
     }
 
     #[test]
-    fn panel_uses_only_visible_pixels_next_to_it_and_stays_put_on_zoom() {
+    fn panel_uses_only_visible_pixels_next_to_it_and_realigns_on_zoom() {
         let mut p = Placement::initial([1280, 1000]);
         p.resize(p.work, 1.61051);
         p.origin = [-186, -16];
-        let panel = p.panel_position(&[[0, 450, 344, 12], [0, 850, 490, 4]]);
-        assert_eq!(panel, Some([360, 271]));
-        let frame = p.frame(1.61051, panel);
+        assert!(p.open_panel(&[[0, 450, 344, 12], [0, 850, 490, 4]]));
+        let frame = p.frame(1.61051, true);
         assert_eq!(frame.origin, [0, 0]);
-        assert_eq!(frame.panel, panel);
+        assert_eq!(frame.panel, Some([360, 271]));
         p.resize(p.work, 2.);
-        let frame = p.frame(2., panel);
-        assert_eq!(frame.origin[0] + frame.panel.unwrap()[0], 360);
+        assert!(p.open_panel(&[[0, 450, 425, 12]]));
+        let frame = p.frame(2., true);
+        assert_eq!(frame.origin[0] + frame.panel.unwrap()[0], 441);
         assert_eq!(p.panel_position(&[]), None);
+    }
+
+    #[test]
+    fn title_drag_preserves_the_preferred_offset_until_double_click() {
+        let mut p = Placement::initial([1280, 900]);
+        let mask = [[972, 404, 196, 300]];
+        assert!(p.open_panel(&mask));
+        assert_eq!(p.hit([712., 426.], true), Hit::Title);
+        assert_eq!(p.hit([929., 426.], true), Hit::Control); // close
+        assert_eq!(p.hit([712., 466.], true), Hit::Control); // tabs
+        assert_eq!(p.hit([1010., 480.], true), Hit::Model);
+        p.begin_title([712.25, 426.]);
+        p.drag([610.25, 386.]);
+        p.release(50);
+        assert_eq!(p.panel_origin(), [566, 364]);
+        assert_eq!(p.origin, [860, 300]);
+        p.begin([1010., 480.]);
+        p.drag([150., 60.]);
+        p.release(100);
+        assert_eq!(p.panel_origin(), [0, 0]);
+        assert!(!p.needs_alignment());
+        p.begin([150., 60.]);
+        p.drag([1010., 480.]);
+        p.release(150);
+        assert!(p.open_panel(&mask)); // close and reopen
+        assert_eq!(p.panel_origin(), [566, 364]);
+        for t in [200, 800, 1000] {
+            p.begin_title([610., 386.]);
+            p.drag([612., 387.]);
+            p.release(t);
+            assert_eq!(p.needs_alignment(), t == 1000);
+        }
+        assert!(p.open_panel(&mask));
+        assert_eq!(p.panel_origin(), [668, 404]);
     }
 
     #[test]
@@ -368,10 +550,10 @@ mod tests {
 
     #[test]
     fn panel_uses_transparent_padding_and_stays_inside_narrow_outputs() {
-        let p = Placement::initial([1280, 900]);
-        let panel = p.panel_position(&[[972, 404, 196, 300]]);
-        assert_eq!(panel, Some([668, 404]));
-        let frame = p.frame(1., panel);
+        let mut p = Placement::initial([1280, 900]);
+        assert!(p.open_panel(&[[972, 404, 196, 300]]));
+        assert_eq!(p.panel_origin(), [668, 404]);
+        let frame = p.frame(1., true);
         assert_eq!(frame.origin, [668, 300]);
         assert_eq!(frame.panel, Some([0, 104]));
         let small = Placement::initial([500, 500]);

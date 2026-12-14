@@ -59,7 +59,13 @@ impl Pointer {
         self.enter_serial = None;
     }
 
-    pub fn update(&mut self, inactive: bool, dragging: bool, controls: &Controls) {
+    pub fn update(
+        &mut self,
+        inactive: bool,
+        dragging: bool,
+        grab_handle: bool,
+        controls: &Controls,
+    ) {
         let (Some(cursor), Some(serial)) = (&self.cursor, self.enter_serial) else {
             return;
         };
@@ -67,7 +73,7 @@ impl Pointer {
             Shape::Default
         } else if dragging {
             Shape::Grabbing
-        } else if !controls.is_open() {
+        } else if grab_handle {
             Shape::Grab
         } else if controls.menu_action_hovered() {
             Shape::Pointer

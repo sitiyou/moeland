@@ -220,7 +220,7 @@ impl Catalog {
             FontId::proportional(18.),
             INK,
         );
-        let close = rect(245., 8., 32., 30.);
+        let close = rect(super::Controls::DESKTOP_TITLE_SIZE[0] as f32, 8., 32., 30.);
         if button_hovered(ui, close) {
             p.rect_filled(close, 12, BLUSH);
         }

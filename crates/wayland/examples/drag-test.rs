@@ -57,6 +57,9 @@ fn main() -> Result<()> {
         }
         Ok(())
     };
+    if moeland::ipc::request(&["status".into()])?["menu"].is_array() {
+        return check_panel(&pointer, sync);
+    }
     let start = origin()?;
     capture(start)?;
     let status = moeland::ipc::request(&["status".into()])?;
@@ -216,5 +219,115 @@ fn main() -> Result<()> {
         }
     }
     println!("all four corners and re-grabs verified");
+    Ok(())
+}
+
+// Start with the menu open beside the default bottom-right portrait.
+fn check_panel(pointer: &ZwlrVirtualPointerV1, sync: impl Fn() -> Result<()>) -> Result<()> {
+    let state = || -> Result<([i32; 2], [i32; 2])> {
+        let status = moeland::ipc::request(&["status".into()])?;
+        let [x, y, _, _]: [i32; 4] = serde_json::from_value(status["menu"].clone())?;
+        Ok((
+            serde_json::from_value(status["canvas_origin"].clone())?,
+            [x, y],
+        ))
+    };
+    let (model, auto) = state()?;
+    let [w, h] = [model[0] + 420, model[1] + 600];
+    let grip = [model[0] + 210, model[1] + 240];
+    let at = |t, [x, y]: [i32; 2]| {
+        pointer.motion_absolute(t, x as u32, y as u32, w as u32, h as u32);
+        sync()
+    };
+    let button = |t, pressed| {
+        pointer.button(
+            t,
+            0x110,
+            if pressed {
+                ButtonState::Pressed
+            } else {
+                ButtonState::Released
+            },
+        );
+        sync()
+    };
+    let motion = |t, dx: i32, dy: i32| {
+        pointer.motion(t, dx.into(), dy.into());
+        sync()
+    };
+    let custom = [auto[0] - 100, auto[1] - 60];
+    at(10, [auto[0] + 60, auto[1] + 22])?;
+    button(100, true)?;
+    motion(200, -100, -60)?;
+    ensure!(
+        state()? == (model, custom),
+        "title drag moved the portrait or lost the grip: {:?}",
+        state()?
+    );
+    button(300, false)?;
+    ensure!(state()? == (model, custom), "title release snapped back");
+    at(400, grip)?;
+    button(500, true)?;
+    motion(600, -60, -20)?;
+    ensure!(
+        state()?
+            == (
+                [model[0] - 60, model[1] - 20],
+                [custom[0] - 60, custom[1] - 20]
+            ),
+        "panel did not follow the portrait"
+    );
+    motion(700, 100 - grip[0] + 60, 100 - grip[1] + 20)?;
+    ensure!(
+        state()? == ([-110, -140], [0, 0]),
+        "panel constrained the portrait: {:?}",
+        state()?
+    );
+    // Leave the grip uncovered so the next press reaches the character.
+    motion(750, 195, 0)?;
+    button(800, false)?;
+    ensure!(
+        state()? == ([85, -140], [0, 0]),
+        "manual layout changed sides"
+    );
+    button(900, true)?;
+    motion(1000, grip[0] - 295, grip[1] - 100)?;
+    button(1100, false)?;
+    ensure!(
+        state()? == (model, custom),
+        "manual offset lost at edge: {:?}",
+        state()?
+    );
+
+    at(1200, [custom[0] + 60, custom[1] + 22])?;
+    for t in [1300, 1500] {
+        button(t, true)?;
+        button(t + 80, false)?;
+    }
+    let (actual, reset) = state()?;
+    ensure!(
+        actual == model && (reset[0] - auto[0]).abs() <= 4 && reset[1] == auto[1],
+        "double-click failed: {reset:?}, expected {auto:?}"
+    );
+    at(1700, grip)?;
+    button(1800, true)?;
+    motion(1900, 330 - grip[0], 0)?;
+    ensure!(
+        state()?.1[0] == (reset[0] + 330 - grip[0]).max(0),
+        "automatic panel changed sides mid-drag"
+    );
+    button(2000, false)?;
+    ensure!(
+        state()?.1[0] > 330,
+        "automatic panel did not move right on release"
+    );
+    button(2100, true)?;
+    motion(2200, grip[0] - 330, 0)?;
+    button(2300, false)?;
+    ensure!(
+        state()?.0 == model && state()?.1[0] < grip[0] - 288,
+        "failed to return to the left"
+    );
+    println!("Panel drag, edge recovery, double click and automatic side switches passed");
     Ok(())
 }

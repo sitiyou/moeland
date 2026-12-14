@@ -70,6 +70,7 @@ impl Desktop {
         self.path = path;
         self.warn(viewer.scene().pose());
         app.controls.reset_view();
+        app.placement.reset_panel();
         app.controls.catalog = moeland_viewer::Catalog::default();
         app.dirty = true;
         self.switches.push(start.elapsed().as_secs_f64() * 1000.);

@@ -15,7 +15,7 @@ use ksni::blocking::TrayMethods;
 use moeland::ModelFiles;
 use moeland::ipc::Server;
 use moeland_viewer::{Capabilities, Controls, Viewer, Viewport};
-use placement::Placement;
+use placement::{Hit, Placement};
 use raw_window_handle::{WaylandDisplayHandle, WaylandWindowHandle};
 use rustix::event::{PollFd, PollFlags, poll};
 use std::{os::fd::AsFd, path::PathBuf, ptr::NonNull, time::Instant};
@@ -222,18 +222,23 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
 
     let mut last_damage = Instant::now();
     let mut last_camera: Option<moeland_scene::Camera> = None;
+    let mut last_zoom = app.controls.zoom();
     let mut mask_current = false;
     let mut model_region: Vec<[i32; 4]> = Vec::new();
     let mut previous = None;
     while !app.closed && !app.restart {
         let mut commit_input = false;
+        let zoom = app.controls.zoom();
+        if app.controls.is_open() && (last_zoom != zoom || work != app.placement.work) {
+            app.placement.request_alignment();
+        }
+        last_zoom = zoom;
         if work != app.placement.work {
             work = app.placement.work;
             ensure!(!work.contains(&0), "empty layer work area");
             work_view.set_destination(work[0] as i32, work[1] as i32);
             commit_input = true;
         }
-        let zoom = app.controls.zoom();
         app.placement.resize(work, zoom);
         let frame = app.frame();
         if let Some(panel) = frame.panel {
@@ -384,14 +389,28 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         if let Some(mask) = viewer.poll_mask()? {
             model_region = mask;
             mask_current = true;
+            // Sample the portrait alone, never the input region containing
+            // the panel or the full-output grab. Do this once per layout change.
+            if app.controls.is_open() && app.placement.needs_alignment() {
+                let visible = model_region
+                    .iter()
+                    .filter_map(|&rect| crop.input_rect(position, rect))
+                    .collect::<Vec<_>>();
+                let old = app.placement.panel_origin();
+                if app.placement.open_panel(&visible) && old != app.placement.panel_origin() {
+                    app.sync_menu_pointer();
+                    app.dirty = true;
+                }
+            }
         }
         if mask_current && !desktop.hidden && !app.controls.is_open() && frame.panel.is_none() {
             app.placement.keep_reachable(&model_region);
         }
         let inactive = desktop.locked || desktop.hidden;
         let dragging = app.placement.dragging();
+        let grab_handle = app.hit() != Hit::Control;
         if let Some(pointer) = &mut app.pointer {
-            pointer.update(inactive, dragging, &app.controls);
+            pointer.update(inactive, dragging, grab_handle, &app.controls);
         }
         let bounds = if inactive {
             Vec::new()
@@ -550,7 +569,6 @@ struct App {
     open_catalog: bool,
     thumbnails: thumbnails::Thumbnails,
     input_region: Vec<[i32; 4]>,
-    panel: [i32; 2],
     active: u32,
     restart: bool,
     unplugged: bool,
@@ -579,7 +597,7 @@ impl App {
             return;
         };
         cursor.start(&pointer.device, qh);
-        if !self.placement.dragging()
+        if !self.placement.dragging_model()
             && let Some(point) =
                 cursor.position(self.scale, pointer.focused().then_some(self.position))
         {
@@ -598,11 +616,20 @@ impl App {
         self.dirty |= self.controls.pointer_gone();
     }
 
+    fn hit(&self) -> Hit {
+        self.placement.hit(self.position, self.controls.is_open())
+    }
+
+    fn sync_menu_pointer(&mut self) {
+        if self.pointer.as_ref().is_some_and(Pointer::focused) {
+            let [x, y] = Placement::local(self.origin(), self.position);
+            self.controls.pointer(x, y, None);
+        }
+    }
+
     fn frame(&self) -> placement::Frame {
-        self.placement.frame(
-            self.controls.zoom(),
-            self.controls.is_open().then_some(self.panel),
-        )
+        self.placement
+            .frame(self.controls.zoom(), self.controls.is_open())
     }
 
     fn origin(&self) -> [i32; 2] {
@@ -820,7 +847,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
                 app.position = [surface_x as f32, surface_y as f32];
                 if app.placement.dragging() {
                     app.placement.drag(app.position);
-                    return;
+                    app.dirty |= app.controls.is_open();
+                    if app.placement.dragging_model() {
+                        return;
+                    }
                 }
                 // A menu consumes clicks, but movement is still a gaze target.
                 app.gaze = Some(gaze(
@@ -829,7 +859,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
                     app.placement.canvas,
                     app.placement.work,
                 ));
-                if !app.controls.is_open() {
+                if !app.controls.is_open() || app.placement.dragging() {
                     return;
                 }
                 let local = Placement::local(app.origin(), app.position);
@@ -840,33 +870,40 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
                 state: WEnum::Value(Pressed),
                 ..
             } if !app.placement.dragging() => {
-                if !app.controls.is_open() {
-                    let Some(panel) = app.placement.panel_position(&app.input_region) else {
-                        eprintln!("cannot place menu without a visible input region");
-                        return;
-                    };
-                    app.panel = panel;
+                if !app.controls.is_open() && !app.placement.open_panel(&app.input_region) {
+                    eprintln!("cannot place menu without a visible input region");
+                    return;
                 }
                 app.controls.menu(x, y);
                 app.open_catalog = app.controls.is_open();
                 if app.open_catalog {
-                    // Making room for the menu may have shifted the surface.
-                    let [x, y] = Placement::local(app.origin(), app.position);
-                    app.controls.pointer(x, y, None);
+                    app.sync_menu_pointer();
                 }
             }
             Event::Button {
                 button: 0x110,
                 state: WEnum::Value(state),
+                time,
                 ..
             } => {
-                if app.controls.is_open() {
-                    app.controls.pointer(x, y, Some(state == Pressed));
-                } else if state == Pressed {
-                    app.placement.begin(app.position);
-                    return;
+                // Route the whole gesture to its press target, even if the
+                // pointer ends over a card or the panel moves under it.
+                if state == Pressed {
+                    match app.hit() {
+                        Hit::Model => app.placement.begin(app.position),
+                        Hit::Title => app.placement.begin_title(app.position),
+                        Hit::Control => app.controls.pointer(x, y, Some(true)),
+                    }
+                    if app.placement.dragging() {
+                        app.controls.pointer_gone();
+                    }
+                } else if app.placement.dragging() {
+                    app.placement.release(time);
+                    app.sync_menu_pointer();
                 } else {
-                    app.placement.end();
+                    app.controls.pointer(x, y, Some(false));
+                }
+                if !app.controls.is_open() {
                     return;
                 }
             }
@@ -875,7 +912,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
                 axis: WEnum::Value(VerticalScroll),
                 value,
                 ..
-            } if value != 0. => app.controls.scroll(value < 0.),
+            } if value != 0. && !app.placement.dragging() => app.controls.scroll(value < 0.),
             _ => return,
         }
         app.dirty = true;
