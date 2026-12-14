@@ -102,13 +102,25 @@ async def main(library, binary):
         sway("create_output")
         await asyncio.sleep(0.3)
         assert len(ctl("outputs")) == 2
-        ctl("load", next(x for x in ctl("list", "Model05 (衣装 01)") if "variant_" not in x))
-        choices = [c for c in ctl("commands") if c["kind"] == "outfit"]
-        assert len(choices) == 7
-        ctl("play", choices[-1]["id"])
-        assert any(
-            p["id"] == "ParamOutfit" and p["value"] == 6 for p in ctl("parameters")
-        )
+        for character, count in [("Model05", 15), ("Model06", 22)]:
+            name = f"SetD - {character}"
+            matches = ctl("list", character)
+            assert matches == [f"{name}/{name}.model3.json"], matches
+            ctl("load", matches[0])
+            choices = [c for c in ctl("commands") if c["kind"] == "outfit"]
+            assert len(choices) == count
+            if character == "Model06":
+                assert choices[19]["label"] == "浴衣"
+            for index, choice in enumerate(choices):
+                ctl("play", choice["id"])
+                assert any(
+                    p["id"] == "ParamOutfit" and p["value"] == index
+                    for p in ctl("parameters")
+                )
+            ctl("stop", "outfit")
+            assert any(
+                p["id"] == "ParamOutfit" and p["value"] == 0 for p in ctl("parameters")
+            )
         ctl("quit")
         assert await asyncio.wait_for(proc.wait(), timeout=10) == 0
         print("Tray activation, IPC, hotplug, selection and wardrobe passed")

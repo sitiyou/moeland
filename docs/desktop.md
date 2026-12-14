@@ -30,6 +30,8 @@ tray = false
 
 ## 右键与终端
 
+在带有 `Waifuland.Outfits` 和 `ParamOutfit` 的模型上，右键打开「更多 → 衣装」，选择搭配即可原地换装。「恢复默认」切回第一套。终端可用 `moelandctl commands` 查看当前清单中的衣装名称和 ID，使用 `moelandctl play outfit/1` 切换到第二套，使用 `moelandctl stop outfit` 恢复。
+
 「更多」进入动作、表情、衣装、模型库、桌面和显示器。仅显示模型实际提供的演出分类。点左右箭头或滚动翻页，点返回回到上一层。模型名过长时省略尾部，终端搜索可看完整相对路径。切换模型会复位相机与播放。未启用托盘时仍可通过本机套接字恢复。
 
 ```bash
