@@ -1,7 +1,10 @@
 pub mod ipc;
 use anyhow::{Context, Result, ensure};
 use moeland_scene::{ModelData, references};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 pub struct ModelFiles {
     pub bundle: Vec<Vec<u8>>,
@@ -9,7 +12,7 @@ pub struct ModelFiles {
     textures: Vec<Vec<u8>>,
 }
 
-pub fn read_relative(root: &Path, name: &str, remaining: &mut u64) -> Result<Vec<u8>> {
+pub fn asset_path(root: &Path, name: &str) -> Result<PathBuf> {
     let file = root
         .join(name)
         .canonicalize()
@@ -18,6 +21,11 @@ pub fn read_relative(root: &Path, name: &str, remaining: &mut u64) -> Result<Vec
         file.starts_with(root),
         "asset escapes model directory: {name}"
     );
+    Ok(file)
+}
+
+pub fn read_relative(root: &Path, name: &str, remaining: &mut u64) -> Result<Vec<u8>> {
+    let file = asset_path(root, name)?;
     let meta = file.metadata()?;
     ensure!(
         meta.is_file() && meta.len() <= *remaining,

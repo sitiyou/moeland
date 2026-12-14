@@ -6,6 +6,15 @@
 
 隔离双输出 Sway 下运行 `scripts/smoke-desktop.py`，验证 75 项索引，逐项切换Model05、Model06、Model02、Model03、Model07 和 Model08 的 82 个档位，再恢复默认。另在桌面确认两套衣装能原地切换。下方以代号区分不同测试样本。
 
+### 桌面模型库预览
+
+2026-12-15 在隔离的 1280 × 900 Sway 输出上，经软链接索引并逐个加载上述 75 个模型。暂停主角色后打开「模型」，逐行滚动检查每张预览有内容，比较相邻两屏重叠的三张卡片，验证悬停、当前项定位、刷新和点击切换。首次浏览生成 75 张 PNG，约 3.9 MiB。再次浏览后逐文件比对，大小和修改时间均保持不变。另验证大小写混合搜索、重载和无效 ID 报错后保持选中。截图在 `target/library-demo.png`。
+
+```bash
+cargo build --release --locked --bins
+scripts/sway-test.sh uv run --no-project --with pillow python scripts/smoke-library.py --binary target/release/moeland "/path/to/models"
+```
+
 ### 首次合并 SetD
 
 2026-12-14 将第四组模型的拆分版替换为 46 个人物目录，每人一个模型，共 158 套立绘搭配。保留其他 348 份模型。合并后再次运行下方 audit，394 份清单均通过加载、非空首帧和时间一致性检查。以下 921 份清单的记录对应合并前的模型库。

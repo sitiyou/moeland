@@ -1553,6 +1553,7 @@ name = "moeland"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "image",
  "ksni",
  "moeland-scene",
  "moeland-viewer",

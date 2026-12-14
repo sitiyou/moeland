@@ -1,6 +1,7 @@
 //! A persistent performance picker. The list only lays out visible rows.
 use super::menu::{Action, BERRY, INK, bunny, button_hovered, icon};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Ui, vec2};
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 const ROWS: usize = 6;
@@ -19,22 +20,44 @@ pub struct Catalog {
     blocked: Option<usize>,
     pub repaint: bool,
     error: Option<String>,
+    thumbnails: HashMap<String, Option<egui::TextureHandle>>,
 }
 struct Group {
     title: String,
     kind: Option<&'static str>,
     entries: Vec<(String, Vec<String>)>,
     row: usize,
+    current_model: Option<usize>,
 }
 impl Group {
     fn columns(&self) -> usize {
-        if self.kind.is_some() { 2 } else { 1 }
+        if self.current_model.is_some() {
+            3
+        } else if self.kind.is_some() {
+            2
+        } else {
+            1
+        }
+    }
+    fn rows(&self) -> usize {
+        if self.current_model.is_some() {
+            2
+        } else {
+            ROWS
+        }
+    }
+    fn tab(&self) -> bool {
+        self.kind.is_some() || self.current_model.is_some()
+    }
+    fn visible(&self) -> std::ops::Range<usize> {
+        let start = self.row * self.columns();
+        start..self.entries.len().min(start + self.rows() * self.columns())
     }
     fn max_row(&self) -> usize {
         self.entries
             .len()
             .div_ceil(self.columns())
-            .saturating_sub(ROWS)
+            .saturating_sub(self.rows())
     }
 }
 
@@ -55,8 +78,25 @@ impl Catalog {
                 kind,
                 entries,
                 row: 0,
+                current_model: None,
             });
         }
+    }
+
+    pub fn add_models(&mut self, entries: Vec<(String, String)>, current: usize) {
+        let entries = entries
+            .into_iter()
+            .map(|(label, id)| (label, vec!["load".into(), id]))
+            .collect();
+        let mut models = Group {
+            title: "模型".into(),
+            kind: None,
+            entries,
+            row: 0,
+            current_model: Some(current),
+        };
+        models.row = (current / models.columns()).min(models.max_row());
+        self.groups.push(models);
     }
 
     pub fn reopen(&mut self, mut next: Self) {
@@ -66,7 +106,7 @@ impl Catalog {
             }
         }
         if let Some(old) = self.groups.get(self.active)
-            && old.kind.is_some()
+            && old.tab()
             && let Some(index) = next.groups.iter().position(|g| g.title == old.title)
         {
             next.active = index;
@@ -124,7 +164,7 @@ impl Catalog {
             return false;
         }
         if let Some(g) = self.groups.get_mut(self.active) {
-            let amount = if g.kind.is_some() { 1 } else { 3 };
+            let amount = if g.tab() { 1 } else { 3 };
             g.row = if up {
                 g.row.saturating_sub(amount)
             } else {
@@ -191,7 +231,7 @@ impl Catalog {
         {
             return Some(Action::Close);
         }
-        let tabs = self.groups.iter().take_while(|g| g.kind.is_some()).count();
+        let tabs = self.groups.iter().take_while(|g| g.tab()).count();
         let width = 266. / (tabs + 1) as f32;
         let mut switch = None;
         for i in 0..=tabs {
@@ -213,8 +253,10 @@ impl Catalog {
             let max_row = group.max_row();
             let mut row = group.row;
             let kind = group.kind;
-            let first = row * cols;
-            let last = n.min(first + ROWS * cols);
+            let rows = group.rows();
+            let first = group.visible().start;
+            let last = group.visible().end;
+            let models = group.current_model.is_some();
             text(
                 rect(147., 10., 92., 26.),
                 &format!("{}–{} / {}", first + 1, last, n),
@@ -226,7 +268,7 @@ impl Catalog {
                 let response =
                     ui.interact(track, ui.id().with("scrollbar"), Sense::click_and_drag());
                 button_hovered(ui, track);
-                let height = (track.height() * ROWS as f32 / (max_row + ROWS) as f32).max(18.);
+                let height = (track.height() * rows as f32 / (max_row + rows) as f32).max(18.);
                 let span = track.height() - height;
                 if (response.is_pointer_button_down_on() || response.clicked())
                     && let Some(at) = response.interact_pointer_pos()
@@ -243,17 +285,44 @@ impl Catalog {
                 );
             }
             let cell = 254. / cols as f32;
+            let step = 216. / rows as f32;
+            if models {
+                self.thumbnails.retain(|id, _| {
+                    group.entries[first..last]
+                        .iter()
+                        .any(|(_, cmd)| &cmd[1] == id)
+                });
+            }
             for (slot, (label, cmd)) in group.entries[first..last].iter().enumerate() {
                 let idx = first + slot;
                 let r = rect(
                     13. + (slot % cols) as f32 * cell,
-                    118. + (slot / cols) as f32 * 36.,
+                    118. + (slot / cols) as f32 * step,
                     cell - 5.,
-                    32.,
+                    step - 4.,
                 );
                 let active =
                     kind.is_some() && cmd.get(1).is_some_and(|id| self.selected.contains(id));
-                let (clicked, hot) = button(100 + idx, r, label, active || label.starts_with("✓ "));
+                let current = group.current_model == Some(idx);
+                let (clicked, hot) = button(
+                    100 + idx,
+                    r,
+                    if models { "" } else { label },
+                    active || current,
+                );
+                if models {
+                    let photo = r.shrink(3.).with_max_y(r.bottom() - 24.);
+                    let ink = if current { Color32::WHITE } else { INK };
+                    match self.thumbnails.get(&cmd[1]) {
+                        Some(Some(texture)) => portrait(p, photo, texture, hot),
+                        Some(None) => text(photo, "预览失败", 12., ink),
+                        None => text(photo, "载入中…", 12., ink),
+                    }
+                    let name = label
+                        .rsplit_once(" - ")
+                        .map_or(label.as_str(), |(_, name)| name);
+                    text(r.with_min_y(photo.bottom()), name, 13., ink);
+                }
                 if hot {
                     hover = Some(idx);
                 }
@@ -270,6 +339,8 @@ impl Catalog {
                 } else {
                     label.clone()
                 }
+            } else if models {
+                "悬停看全身 · 点击切换".to_owned()
             } else if kind.is_some() {
                 "悬停预览 · 点击应用".to_owned()
             } else {
@@ -285,6 +356,10 @@ impl Catalog {
                 if button(20, rect(194., 83., 80., 28.), "恢复默认", false).0 {
                     self.pending = Some(vec!["stop".into(), kind.into()]);
                     self.error = None;
+                }
+            } else if let Some(index) = group.current_model {
+                if button(20, rect(194., 83., 80., 28.), "定位当前", false).0 {
+                    row = (index / cols).min(max_row);
                 }
             } else if button(20, rect(194., 83., 80., 28.), "返回", false).0 {
                 switch = Some(usize::MAX);
@@ -372,5 +447,77 @@ impl Catalog {
             self.repaint = true;
         }
         action
+    }
+}
+
+impl super::Controls {
+    pub fn missing_thumbnail(&self) -> Option<&str> {
+        if !self.is_open() {
+            return None;
+        }
+        let group = self.catalog.groups.get(self.catalog.active)?;
+        group.current_model?;
+        group.entries[group.visible()]
+            .iter()
+            .map(|(_, cmd)| cmd[1].as_str())
+            .find(|id| !self.catalog.thumbnails.contains_key(*id))
+    }
+
+    pub fn set_thumbnail(&mut self, id: String, image: Option<([usize; 2], &[u8])>) {
+        let texture = image.map(|(size, rgba)| {
+            self.context().load_texture(
+                &id,
+                egui::ColorImage::from_rgba_unmultiplied(size, rgba),
+                egui::TextureOptions::LINEAR,
+            )
+        });
+        self.catalog.thumbnails.insert(id, texture);
+    }
+}
+
+fn portrait(p: &egui::Painter, rect: Rect, texture: &egui::TextureHandle, full: bool) {
+    let size = texture.size_vec2();
+    // Use the top of the trimmed portrait for the grid. Never stretch the art.
+    let height = if full { size.y } else { size.y * 0.42 };
+    let scale = (rect.height() / height).min(if full {
+        rect.width() / size.x
+    } else {
+        f32::INFINITY
+    });
+    let width = (size.x * scale).min(rect.width());
+    let dest = Rect::from_center_size(rect.center(), vec2(width, height * scale));
+    let du = width / (size.x * scale) * 0.5;
+    let uv = Rect::from_min_max(
+        egui::pos2(0.5 - du, 0.),
+        egui::pos2(0.5 + du, height / size.y),
+    );
+    p.image(texture.id(), dest, uv, Color32::WHITE);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Controls;
+
+    #[test]
+    fn model_cards_request_only_the_visible_rows_and_never_play_clips() {
+        let mut controls = Controls::default();
+        let entries = (0..10)
+            .map(|i| (format!("Model {i}"), format!("id/{i}")))
+            .collect();
+        controls.catalog.add_models(entries, 9);
+        assert_eq!(controls.missing_thumbnail(), None);
+        controls.menu(0., 0.);
+        // The final, partially populated row should still include its predecessor.
+        for i in 6..10 {
+            let id = format!("id/{i}");
+            assert_eq!(controls.missing_thumbnail(), Some(id.as_str()));
+            controls.set_thumbnail(id, None);
+        }
+        assert_eq!(controls.missing_thumbnail(), None);
+        controls.scroll(true);
+        assert_eq!(controls.missing_thumbnail(), Some("id/3"));
+        assert_eq!(controls.catalog.preview_id(), None);
+        controls.close();
+        assert_eq!(controls.missing_thumbnail(), None);
     }
 }

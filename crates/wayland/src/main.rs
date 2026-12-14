@@ -1,8 +1,10 @@
+#![recursion_limit = "256"]
 mod crop;
 mod cursor;
 mod desktop;
 mod library;
 mod placement;
+mod thumbnails;
 mod tracking;
 mod tray;
 use anyhow::{Context, Result, ensure};
@@ -295,9 +297,12 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         }
 
         if app.open_catalog {
-            desktop.catalog(&mut app, viewer.scene().pose());
+            desktop.catalog(&mut app, viewer.scene().pose())?;
             app.open_catalog = false;
         }
+        app.dirty |= app
+            .thumbnails
+            .update(&desktop.library, &viewer, &mut app.controls)?;
         let position = frame.origin;
         let crop = Crop::new(position, work, desired)?;
         if last_crop
@@ -471,6 +476,11 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
                 .then(|| interval.saturating_sub(last_damage.elapsed()))
                 .into_iter()
                 .chain(
+                    app.thumbnails
+                        .busy()
+                        .then_some(std::time::Duration::from_millis(16)),
+                )
+                .chain(
                     app.controls
                         .catalog
                         .preview_delay()
@@ -538,6 +548,7 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
 struct App {
     outputs: std::collections::BTreeMap<u32, (wl_output::WlOutput, String)>,
     open_catalog: bool,
+    thumbnails: thumbnails::Thumbnails,
     input_region: Vec<[i32; 4]>,
     panel: [i32; 2],
     active: u32,

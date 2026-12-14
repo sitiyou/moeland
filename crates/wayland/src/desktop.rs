@@ -116,7 +116,9 @@ impl Desktop {
             ["list", query] => return Ok(json!(self.library.search(query))),
             ["refresh"] => {
                 self.library.refresh(&self.path)?;
-                self.catalog(app, pose);
+                app.thumbnails.invalidate();
+                self.catalog(app, pose)?;
+                app.dirty = true;
                 return Ok(json!(self.library.models.len()));
             }
             ["outputs"] => {
@@ -183,7 +185,7 @@ impl Desktop {
 }
 
 impl Desktop {
-    pub fn catalog(&self, app: &mut App, pose: &Pose) {
+    pub fn catalog(&self, app: &mut App, pose: &Pose) -> Result<()> {
         let mut menu = moeland_viewer::Catalog::default();
         for (kind, title) in [
             ("expression", "表情"),
@@ -201,21 +203,24 @@ impl Desktop {
         let models = self
             .library
             .models
-            .iter()
-            .map(|(id, path)| {
+            .keys()
+            .map(|id| {
                 let name = id.strip_suffix(".model3.json").unwrap_or(id);
                 let label =
                     name.split_once('/').map_or(
                         name,
                         |(folder, stem)| if folder == stem { stem } else { name },
                     );
-                (
-                    format!("{}{label}", if path == &self.path { "✓ " } else { "" }),
-                    vec!["load".into(), id.clone()],
-                )
+                (label.to_owned(), id.clone())
             })
             .collect();
-        menu.add("模型库", None, models);
+        let current = self
+            .library
+            .models
+            .values()
+            .position(|path| path == &self.path)
+            .context("current model missing from index")?;
+        menu.add_models(models, current);
         menu.add(
             "桌面",
             None,
@@ -234,6 +239,7 @@ impl Desktop {
                 .collect(),
         );
         app.controls.catalog.reopen(menu);
+        Ok(())
     }
     pub fn font(&self, app: &App) -> Result<()> {
         let (path, index) = if let Some(p) = &self.config.font {

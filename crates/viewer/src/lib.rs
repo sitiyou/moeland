@@ -165,6 +165,11 @@ impl<'a> Viewer<'a> {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    pub fn gpu(&self) -> (wgpu::Device, wgpu::Queue) {
+        (self.device.clone(), self.queue.clone())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn mask_pending(&self) -> bool {
         self.mask.pending()
     }

@@ -74,7 +74,7 @@ def check(binary, manifest):
             assert status["menu"] in (None, [x, y, w, h])
             return status
 
-        at(174, 62, 1)
+        at(144, 62, 1)
 
         def exposed():
             return portrait().crop((max(0, x + w - 860 + 4), 0, 420, 600))
@@ -124,7 +124,7 @@ def check(binary, manifest):
             input_at(1070, 540, 3)
             x, y, w, h = ctl("status")["menu"]
             print("Gaze on panel, outside portrait and after expression confirmed")
-        at(106, 62, 1)
+        at(91, 62, 1)
         assert at(60, 134)["preview"] == motions[0]
         scrolled = at(60, 134, 5)
         assert scrolled["zoom"] == 1 and scrolled["preview"] == motions[2], scrolled
