@@ -244,7 +244,7 @@ impl<'a> Viewer<'a> {
             });
         } else {
             self.scene
-                .encode(&mut encoder, &frame.texture, controls.zoom())?;
+                .encode(&mut encoder, &frame.texture, controls.camera_zoom())?;
         }
         #[cfg(not(target_arch = "wasm32"))]
         self.mask.encode(&self.device, &mut encoder, &view);

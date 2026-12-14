@@ -131,9 +131,14 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         queue.blocking_dispatch(&mut app)?;
     }
     ensure!(!app.closed, "layer closed before first frame");
-    let logical = app.placement.size();
-    ensure!(!logical.contains(&0), "empty layer work area");
     let mut work = app.placement.work;
+    ensure!(!work.contains(&0), "empty layer work area");
+    app.controls
+        .set_surface_zoom_limit(app.placement.max_zoom());
+    app.controls.set_steps(desktop.zoom);
+    app.placement.resize(work, app.controls.zoom());
+    let logical = app.placement.size();
+
     work_view.set_destination(work[0] as i32, work[1] as i32);
     // A single zero-filled ARGB pixel keeps the parent mapped without a
     // fullscreen swapchain. Only the model-sized child ever renders on GPU.
@@ -202,11 +207,10 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
     desktop.warn(viewer.scene().pose());
     desktop.font(&app)?;
 
-    app.controls.set_steps(desktop.zoom);
     let mut last_submit: Option<Instant> = None;
 
     let mut last_region = None;
-    let mut model_region = Vec::new();
+    let mut model_region: Vec<[i32; 4]> = Vec::new();
     let mut previous = None;
     while !app.closed && !app.restart {
         let mut commit_input = false;
@@ -214,16 +218,30 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
             work = app.placement.work;
             ensure!(!work.contains(&0), "empty layer work area");
             work_view.set_destination(work[0] as i32, work[1] as i32);
-            let [w, h] = app.placement.size();
-            viewport.set_destination(w as i32, h as i32);
+            app.controls
+                .set_surface_zoom_limit(app.placement.max_zoom());
             commit_input = true;
         }
+        let surface_zoom = app.controls.zoom().max(1.);
+        app.placement.resize(work, surface_zoom);
         let desired = Viewport {
             logical: app.placement.size(),
             scale: app.scale,
         };
         if viewer.viewport() != desired {
+            let old = viewer.viewport().logical;
             viewer.resize(desired)?;
+            let [w, h] = desired.logical;
+            viewport.set_destination(w as i32, h as i32);
+            // Keep the pointer on the same silhouette until the resized
+            // asynchronous alpha mask arrives, including on consecutive ticks.
+            for rect in &mut model_region {
+                for i in 0..2 {
+                    let ratio = desired.logical[i] as f32 / old[i] as f32;
+                    rect[i] = (rect[i] as f32 * ratio).round() as i32;
+                    rect[i + 2] = (rect[i + 2] as f32 * ratio).ceil() as i32;
+                }
+            }
             app.dirty = true;
         }
         let pose = viewer.scene_mut().pose_mut();
@@ -354,6 +372,10 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
             previous = None;
         }
 
+        // A menu action can change the zoom during layout, even when paused.
+        if app.controls.zoom().max(1.) != surface_zoom {
+            continue;
+        }
         conn.flush()?;
         if let Some(guard) = queue.prepare_read() {
             let mut events = [
@@ -535,7 +557,7 @@ impl Dispatch<layer::ZwlrLayerSurfaceV1, ()> for App {
                 if !app.configured {
                     app.placement = Placement::initial([width, height]);
                 } else {
-                    app.placement.resize([width, height]);
+                    app.placement.resize([width, height], app.controls.zoom());
                 }
                 layer.ack_configure(serial);
                 app.configured = true;

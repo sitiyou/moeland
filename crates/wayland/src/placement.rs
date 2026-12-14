@@ -5,6 +5,10 @@ pub struct Placement {
     pub work: [u32; 2],
     pub origin: [i32; 2],
     grab: Option<Grab>,
+    size: [u32; 2],
+    // Remember the unclamped centre, including half-pixel positions. Zooming
+    // against a screen edge then back out must restore the original location.
+    center2: [i32; 2],
 }
 
 enum Grab {
@@ -16,25 +20,53 @@ impl Placement {
     pub fn initial(work: [u32; 2]) -> Self {
         let mut placement = Self {
             work,
+            size: Self::base(work),
             ..Default::default()
         };
         placement.origin = placement.limit();
+        placement.remember_center();
         placement
     }
 
+    fn base(work: [u32; 2]) -> [u32; 2] {
+        std::array::from_fn(|i| work[i].min(SIZE[i]))
+    }
+
     pub fn size(&self) -> [u32; 2] {
-        [self.work[0].min(SIZE[0]), self.work[1].min(SIZE[1])]
+        self.size
+    }
+
+    pub fn max_zoom(&self) -> f32 {
+        let [w, h] = Self::base(self.work);
+        (self.work[0] as f32 / w as f32).min(self.work[1] as f32 / h as f32)
     }
 
     fn limit(&self) -> [i32; 2] {
-        let size = self.size();
-        std::array::from_fn(|i| (self.work[i] - size[i]) as i32)
+        std::array::from_fn(|i| (self.work[i] - self.size[i]) as i32)
     }
 
-    pub fn resize(&mut self, work: [u32; 2]) {
+    fn remember_center(&mut self) {
+        self.center2 = std::array::from_fn(|i| 2 * self.origin[i] + self.size[i] as i32);
+    }
+
+    pub fn resize(&mut self, work: [u32; 2], zoom: f32) {
+        let base = Self::base(work);
+        let size =
+            std::array::from_fn(|i| ((base[i] as f32 * zoom.max(1.)).round() as u32).min(work[i]));
+        if self.work == work && self.size == size {
+            return;
+        }
         self.work = work;
+        self.size = size;
+        let previous = self.origin;
         let limit = self.limit();
-        self.origin = std::array::from_fn(|i| self.origin[i].min(limit[i]));
+        self.origin =
+            std::array::from_fn(|i| ((self.center2[i] - size[i] as i32) / 2).clamp(0, limit[i]));
+        if let Some(Grab::Offset(offset)) = &mut self.grab {
+            for i in 0..2 {
+                offset[i] += (previous[i] - self.origin[i]) as f32;
+            }
+        }
     }
 
     /// Pointer events always belong to the fixed work-area surface.
@@ -62,6 +94,7 @@ impl Placement {
                 self.origin = std::array::from_fn(|i| {
                     ((point[i] - offset[i]).round() as i32).clamp(0, limit[i])
                 });
+                self.remember_center();
             }
             Some(Grab::AwaitingPosition) => self.begin(point),
             None => (),
@@ -112,8 +145,31 @@ mod tests {
         assert_eq!(placement.origin, [128, 0]);
         placement.drag([1200., 12.]);
         assert_eq!(placement.origin, [480, 0]);
-        placement.resize([500, 400]);
+        placement.resize([500, 400], 1.);
         assert_eq!(placement.origin, [80, 0]);
+    }
+
+    #[test]
+    fn zoom_expands_the_canvas_without_moving_a_free_center() {
+        let work = [2560, 1399];
+        let mut p = Placement::initial(work);
+        p.begin([2350., 1039.]);
+        p.drag([1184., 897.]);
+        p.end();
+        assert_eq!(p.origin, [974, 657]);
+        p.resize(work, 1.1);
+        assert_eq!(p.size(), [462, 660]);
+        assert_eq!(p.origin, [953, 627]);
+        p.resize(work, 1.1_f32.powi(7));
+        assert_eq!(p.size(), [818, 1169]);
+        assert_eq!(p.origin, [775, 230]);
+        p.resize(work, p.max_zoom());
+        assert_eq!(p.size(), [979, 1399]);
+        assert_eq!(p.origin[1], 0);
+        p.resize(work, 1.);
+        assert_eq!(p.origin, [974, 657]);
+        p.resize(work, 0.5);
+        assert_eq!(p.size(), SIZE);
     }
 
     #[test]

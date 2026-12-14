@@ -45,12 +45,14 @@ fn main() -> Result<()> {
         Ok(serde_json::from_value(status["origin"].clone())?)
     };
     let start = origin()?;
+    let status = moeland::ipc::request(&["status".into()])?;
+    let [width, height]: [u32; 2] = serde_json::from_value(status["logical"].clone())?;
     // Start on the portrait of a newly opened, bottom-right anchored viewer.
     let [w, h] = [
-        u32::try_from(start[0])? + 420,
-        u32::try_from(start[1])? + 600,
+        u32::try_from(start[0])? + width,
+        u32::try_from(start[1])? + height,
     ];
-    pointer.motion_absolute(10, w - 211, h - 360, w, h);
+    pointer.motion_absolute(10, w - width / 2 - 1, h - height * 3 / 5, w, h);
     sync()?;
     pointer.motion(50, 1., 0.);
     sync()?;
@@ -59,15 +61,16 @@ fn main() -> Result<()> {
     let mut expected = start;
     // First five samples caught the moving-origin bug on Hyprland. Reverse
     // direction and jump beyond the old mask before returning to the endpoint.
+    let up = (start[1] / 5).min(16);
     let moves = [
-        [-38, -16],
-        [-38, -16],
-        [-38, -16],
-        [-38, -16],
-        [-38, -16],
-        [95, 38],
+        [-38, -up],
+        [-38, -up],
+        [-38, -up],
+        [-38, -up],
+        [-38, -up],
+        [95, 2 * up],
         [-300, 0],
-        [205, -38],
+        [205, -2 * up],
     ];
     for (i, [dx, dy]) in moves.into_iter().enumerate() {
         pointer.motion(170 + i as u32 * 70, dx.into(), dy.into());
