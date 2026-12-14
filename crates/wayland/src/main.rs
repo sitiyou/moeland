@@ -1,10 +1,18 @@
+mod desktop;
+mod library;
 mod placement;
+mod tray;
 use anyhow::{Context, Result, ensure};
+use desktop::Desktop;
+use ksni::blocking::TrayMethods;
 use moeland::ModelFiles;
+use moeland::ipc::Server;
 use moeland_viewer::{Capabilities, Controls, Viewer, Viewport};
 use placement::Placement;
 use raw_window_handle::{WaylandDisplayHandle, WaylandWindowHandle};
-use std::{path::Path, ptr::NonNull, time::Instant};
+use rustix::event::{PollFd, PollFlags, poll};
+use std::{path::PathBuf, ptr::NonNull, time::Instant};
+use wayland_client::protocol::wl_output;
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
@@ -26,13 +34,35 @@ const SIZE: [u32; 2] = [420, 600];
 
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
-    let path = args.next().context("usage: moeland <model.model3.json>")?;
+    let arg = args.next();
     ensure!(args.next().is_none(), "expected one model path");
-    if path == "--help" {
-        println!("moeland <model.model3.json>\nRight click for menu, scroll to zoom.");
+    if arg.as_deref() == Some(std::ffi::OsStr::new("--help")) {
+        println!(
+            "moeland [model.model3.json]   ~/.config/moeland/config.toml\nUse moelandctl --help for control and recovery."
+        );
         return Ok(());
     }
-    let assets = ModelFiles::read(Path::new(&path))?;
+    let config = library::Config::read()?;
+    let path = arg
+        .map(PathBuf::from)
+        .or_else(|| config.model.clone())
+        .context("specify a .model3.json or configure model")?;
+    let server = Server::new()?;
+    let mut desktop = Desktop::new(config, path)?;
+    if desktop.locked {
+        server.available()?;
+    }
+    let _tray = if desktop.config.tray {
+        Some(tray::Bunny.spawn().context("starting StatusNotifierItem")?)
+    } else {
+        None
+    };
+    while run(&mut desktop, &server)? {}
+    Ok(())
+}
+
+fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
+    let assets = ModelFiles::read(&desktop.path)?;
     let conn = Connection::connect_to_env().context("connecting to Wayland")?;
     let (globals, mut queue) = registry_queue_init::<App>(&conn)?;
     let qh = queue.handle();
@@ -49,10 +79,31 @@ fn main() -> Result<()> {
     let scales: scale_manager::WpFractionalScaleManagerV1 = globals
         .bind(&qh, 1..=1, ())
         .context("wp_fractional_scale_v1 required")?;
+    let mut app = App {
+        scale: 1.,
+        ..Default::default()
+    };
+    for g in globals.contents().clone_list() {
+        if g.interface == "wl_output" {
+            app.bind_output(globals.registry(), g.name, g.version, &qh);
+        }
+    }
+    queue.roundtrip(&mut app)?;
+    ensure!(
+        app.outputs.values().all(|(_, name)| !name.is_empty()),
+        "wl_output v4 names required"
+    );
+    let (&id, (output, name)) = app
+        .outputs
+        .iter()
+        .find(|(_, (_, name))| desktop.output.as_ref().is_none_or(|o| o == name))
+        .context("requested output not available")?;
+    desktop.output = Some(name.clone());
+    app.active = id;
     let window = compositor.create_surface(&qh, ());
     let layer = shell.get_layer_surface(
         &window,
-        None,
+        Some(output),
         shell::Layer::Overlay,
         "moeland".into(),
         &qh,
@@ -68,10 +119,6 @@ fn main() -> Result<()> {
     layer.set_keyboard_interactivity(layer::KeyboardInteractivity::None);
     window.commit();
 
-    let mut app = App {
-        scale: 1.,
-        ..Default::default()
-    };
     while !app.configured && !app.closed {
         queue.blocking_dispatch(&mut app)?;
     }
@@ -109,10 +156,34 @@ fn main() -> Result<()> {
         },
     ))?;
     drop(assets);
+    if let Some(mut pose) = desktop.pose.take() {
+        ensure!(
+            pose.parameters().iter().map(|p| &p.id).eq(viewer
+                .scene()
+                .pose()
+                .parameters()
+                .iter()
+                .map(|p| &p.id)),
+            "model changed during surface recreation"
+        );
+        pose.invalidate();
+        *viewer.scene_mut().pose_mut() = pose;
+    } else {
+        viewer
+            .scene_mut()
+            .pose_mut()
+            .set_paused(desktop.config.paused);
+    }
+    desktop.warn(viewer.scene().pose());
+    desktop.font(&app)?;
+
+    app.controls.set_steps(desktop.zoom);
+    let mut last_submit: Option<Instant> = None;
+
     let mut last_region = None;
     let mut model_region = Vec::new();
     let mut previous = None;
-    while !app.closed {
+    while !app.closed && !app.restart {
         let desired = Viewport {
             logical,
             scale: app.scale,
@@ -133,6 +204,11 @@ fn main() -> Result<()> {
         if let Some([x, y]) = app.gaze.take() {
             pose.look_at(x, y)?;
         }
+        if desktop.hidden || pose.paused() {
+            previous = None;
+            last_submit = None;
+            app.tick = false;
+        }
         if app.tick {
             let now = Instant::now();
             if let Some(last) = previous.replace(now) {
@@ -141,18 +217,72 @@ fn main() -> Result<()> {
             app.tick = false;
         }
         let mut commit = false;
+        if app.open_catalog {
+            desktop.catalog(&mut app, viewer.scene().pose());
+            app.open_catalog = false;
+        }
         if app.dirty {
-            viewer.draw(&mut app.controls)?;
+            app.controls.hidden = desktop.hidden;
+            if let Err(error) = viewer.draw(&mut app.controls) {
+                let msg = error.to_string();
+                if msg.starts_with("retry frame:") {
+                    eprintln!("{error:#}");
+                    if !app.pending {
+                        window.frame(&qh, ());
+                        app.pending = true;
+                        window.commit();
+                    }
+                    queue.blocking_dispatch(&mut app)?;
+                    continue;
+                }
+                if (msg.starts_with("GPU device lost") || msg.starts_with("recreate surface"))
+                    && !desktop.recovering
+                {
+                    eprintln!("{error:#}, rebuilding viewer");
+                    desktop.recovering = true;
+                    app.restart = true;
+                    break;
+                }
+                return Err(error);
+            }
+            desktop.recovering = false;
+            desktop
+                .first
+                .get_or_insert_with(|| desktop.start.elapsed().as_secs_f64() * 1000.);
+            let now = Instant::now();
+            if let Some(last) = last_submit.replace(now) {
+                desktop
+                    .timings
+                    .push(now.duration_since(last).as_secs_f64() * 1000.);
+                if desktop.timings.len() > 600 {
+                    desktop.timings.remove(0);
+                }
+            }
             if app.controls.quit {
                 break;
             }
             app.dirty = false;
+            if let Some(command) = app.controls.catalog.take() {
+                app.controls.close();
+                if let Err(error) = desktop.request(server, &mut app, &mut viewer, command) {
+                    eprintln!("menu: {error:#}");
+                }
+                app.dirty = true;
+                continue;
+            }
+            if std::mem::take(&mut app.controls.catalog.repaint) {
+                app.dirty = true;
+                continue;
+            }
         }
         if let Some(mask) = viewer.poll_mask()? {
             model_region = mask;
         }
         let mut bounds = model_region.clone();
         bounds.extend(app.controls.menu_bounds());
+        if desktop.locked || desktop.hidden {
+            bounds.clear();
+        }
         if last_region.as_ref() != Some(&bounds) {
             let region = compositor.create_region(&qh, ());
             for &[x, y, w, h] in &bounds {
@@ -164,7 +294,7 @@ fn main() -> Result<()> {
             commit = true;
         }
         // One callback at a time. Idle gaps between blinks need time but no GPU work.
-        if viewer.scene().pose().needs_tick() || viewer.mask_pending() {
+        if (!desktop.hidden && viewer.scene().pose().needs_tick()) || viewer.mask_pending() {
             if !app.pending {
                 previous.get_or_insert_with(Instant::now);
                 window.frame(&qh, ());
@@ -177,17 +307,67 @@ fn main() -> Result<()> {
         if commit {
             window.commit();
         }
-        queue.blocking_dispatch(&mut app)?;
+        conn.flush()?;
+        if let Some(guard) = queue.prepare_read() {
+            let mut events = [
+                PollFd::from_borrowed_fd(guard.connection_fd(), PollFlags::IN),
+                PollFd::new(&server.listener, PollFlags::IN),
+            ];
+            match poll(&mut events, None) {
+                Err(rustix::io::Errno::INTR) => continue,
+                result => {
+                    result?;
+                }
+            }
+            let (wayland, ipc) = (
+                !events[0].revents().is_empty(),
+                !events[1].revents().is_empty(),
+            );
+            if wayland {
+                guard.read()?;
+            } else {
+                drop(guard);
+            }
+            queue.dispatch_pending(&mut app)?;
+            if ipc
+                && let Err(e) =
+                    server.serve(|args| desktop.request(server, &mut app, &mut viewer, args))
+            {
+                eprintln!("IPC: {e:#}");
+            }
+        } else {
+            queue.dispatch_pending(&mut app)?;
+        }
     }
-    drop(viewer);
+    if app.unplugged {
+        queue.roundtrip(&mut app)?;
+        let name = app
+            .outputs
+            .values()
+            .map(|(_, name)| name)
+            .find(|name| !name.is_empty())
+            .context("all displays removed")?;
+        let reason = format!("output {:?} removed, moving to {name}", desktop.output);
+        eprintln!("{reason}");
+        desktop.migration = Some(reason);
+        desktop.output = Some(name.clone());
+        app.restart = true;
+    }
+    desktop.zoom = app.controls.steps();
+    desktop.pose = Some(viewer.into_pose());
     layer.destroy();
     window.destroy();
     conn.flush()?;
-    Ok(())
+    Ok(app.restart)
 }
 
 #[derive(Default)]
 struct App {
+    outputs: std::collections::BTreeMap<u32, (wl_output::WlOutput, String)>,
+    open_catalog: bool,
+    active: u32,
+    restart: bool,
+    unplugged: bool,
     configured: bool,
     scale: f32,
     placement: Placement,
@@ -226,15 +406,58 @@ delegate_noop!(App: ignore wl_region::WlRegion);
 delegate_noop!(App: ignore wl_surface::WlSurface);
 delegate_noop!(App: ignore shell::ZwlrLayerShellV1);
 
-impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for App {
+impl App {
+    fn bind_output(
+        &mut self,
+        reg: &wl_registry::WlRegistry,
+        id: u32,
+        version: u32,
+        qh: &QueueHandle<Self>,
+    ) {
+        let output = reg.bind::<wl_output::WlOutput, _, _>(id, version.min(4), qh, id);
+        self.outputs.insert(id, (output, String::new()));
+    }
+}
+impl Dispatch<wl_output::WlOutput, u32> for App {
     fn event(
-        _: &mut Self,
-        _: &wl_registry::WlRegistry,
-        _: wl_registry::Event,
-        _: &GlobalListContents,
+        app: &mut Self,
+        _: &wl_output::WlOutput,
+        event: wl_output::Event,
+        id: &u32,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if let wl_output::Event::Name { name } = event
+            && let Some((_, label)) = app.outputs.get_mut(id)
+        {
+            *label = name;
+        }
+    }
+}
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for App {
+    fn event(
+        app: &mut Self,
+        reg: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_registry::Event::Global {
+                name,
+                interface,
+                version,
+            } if interface == "wl_output" => app.bind_output(reg, name, version, qh),
+            wl_registry::Event::GlobalRemove { name } => {
+                app.outputs.remove(&name);
+                if name == app.active {
+                    app.unplugged = true;
+                    app.restart = true;
+                }
+            }
+            _ => (),
+        }
     }
 }
 
@@ -350,7 +573,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
                 button: 0x111,
                 state: WEnum::Value(Pressed),
                 ..
-            } if app.placement.grab.is_none() => app.controls.menu(x, y),
+            } if app.placement.grab.is_none() => {
+                app.controls.menu(x, y);
+                app.open_catalog = app.controls.is_open();
+            }
             Event::Button {
                 button: 0x110,
                 state: WEnum::Value(state),

@@ -386,6 +386,25 @@ impl Playback {
         self.commands.push(cmd);
         self.clips.push(clip)
     }
+    pub fn selected(&self) -> Vec<&str> {
+        let mut current = Vec::new();
+        for i in [self.motion.selected, self.expression.selected]
+            .into_iter()
+            .flatten()
+        {
+            current.push(self.commands[i].id.as_str());
+        }
+        if let Some((_, outfit)) = self.outfit
+            && let Some(cmd) = self
+                .commands
+                .iter()
+                .filter(|c| c.kind == "outfit")
+                .nth(outfit)
+        {
+            current.push(&cmd.id);
+        }
+        current
+    }
     pub fn play(&mut self, id: &str, priority: u32) -> Result<()> {
         let i = self
             .commands

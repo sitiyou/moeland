@@ -93,6 +93,9 @@ impl Scene {
             .count()
     }
 
+    pub fn into_pose(self) -> Pose {
+        self.pose
+    }
     pub fn pose(&self) -> &Pose {
         &self.pose
     }

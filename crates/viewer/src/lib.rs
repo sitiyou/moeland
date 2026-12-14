@@ -1,8 +1,10 @@
 //! Surface and input adapter for the bundled viewers. Embedders can use moeland-scene alone.
+mod catalog;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mask;
 mod menu;
 use anyhow::{Context, Result, bail, ensure};
+pub use catalog::Catalog;
 pub use menu::Controls;
 use moeland_scene::{ModelData, Scene};
 use std::sync::{Arc, OnceLock};
@@ -187,6 +189,9 @@ impl<'a> Viewer<'a> {
         Ok(())
     }
 
+    pub fn into_pose(self) -> moeland_scene::Pose {
+        self.scene.into_pose()
+    }
     pub fn draw(&mut self, controls: &mut Controls) -> Result<()> {
         self.check_device()?;
         use wgpu::CurrentSurfaceTexture as Frame;
@@ -224,8 +229,23 @@ impl<'a> Viewer<'a> {
             commands = ui.update_buffers(&self.device, &self.queue, &mut encoder, &jobs, &screen);
             overlay = Some((ui, jobs, screen, output.textures_delta.free));
         }
-        self.scene
-            .encode(&mut encoder, &frame.texture, controls.zoom())?;
+        if controls.hidden {
+            encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+        } else {
+            self.scene
+                .encode(&mut encoder, &frame.texture, controls.zoom())?;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         self.mask.encode(&self.device, &mut encoder, &view);
         if let Some((ui, jobs, screen, free)) = overlay {

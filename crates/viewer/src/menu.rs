@@ -31,11 +31,35 @@ pub struct Controls {
     steps: i32,
     bounds: Option<[i32; 4]>,
     pub quit: bool,
+    pub hidden: bool,
+    pub catalog: crate::Catalog,
 }
 
 impl Controls {
+    pub fn font(&self, bytes: Vec<u8>, index: u32) {
+        let mut fonts = egui::FontDefinitions::default();
+        let mut font = egui::FontData::from_owned(bytes);
+        font.index = index;
+        fonts.font_data.insert("system".into(), font.into());
+        fonts
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default()
+            .push("system".into());
+        self.context.set_fonts(fonts);
+    }
+    pub fn steps(&self) -> i32 {
+        self.steps
+    }
+    pub fn set_steps(&mut self, steps: i32) {
+        self.steps = steps.clamp(-10, 12);
+    }
     pub fn reset_view(&mut self) {
         self.steps = 0;
+        self.close();
+    }
+    pub fn close(&mut self) {
+        self.catalog.home();
         self.position = None;
         self.bounds = None;
         self.events.clear();
@@ -46,10 +70,14 @@ impl Controls {
     }
 
     pub fn scroll(&mut self, up: bool) {
+        if self.is_open() && self.catalog.scroll(up) {
+            return;
+        }
         self.steps = (self.steps + if up { 1 } else { -1 }).clamp(-10, 12);
     }
 
     pub fn menu(&mut self, x: f32, y: f32) {
+        self.catalog.home();
         self.position = if self.position.is_some() {
             None
         } else {
@@ -101,6 +129,7 @@ impl Controls {
             .native_pixels_per_point = Some(viewport.scale);
         let mut action = None;
         let mut bounds = None;
+        let zoom = self.zoom();
         let mut output = self.context.run_ui(input, |ui| {
             let Some(origin) = self.position else { return };
             let count = ITEMS.len() - usize::from(!desktop);
@@ -117,6 +146,15 @@ impl Controls {
             );
             painter.rect_filled(panel, 18, Color::from_rgb(255, 250, 247));
             painter.rect_stroke(panel, 18, Stroke::new(1.5, blush), egui::StrokeKind::Inside);
+            if ui.input(|i| {
+                i.pointer.primary_pressed()
+                    && i.pointer.interact_pos().is_some_and(|p| !panel.contains(p))
+            }) {
+                action = Some(Action::Close);
+            }
+            if desktop && self.catalog.show(ui, min) {
+                return;
+            }
             bunny(painter, min + vec2(28., 29.));
             painter.text(
                 min + vec2(49., 25.),
@@ -125,21 +163,46 @@ impl Controls {
                 FontId::proportional(18.),
                 INK,
             );
-            let badge = Rect::from_center_size(min + vec2(172., 26.), vec2(54., 24.));
-            painter.rect_filled(badge, 12, blush);
-            painter.text(
-                badge.center(),
-                Align2::CENTER_CENTER,
-                format!("{:.0}%", self.zoom() * 100.),
-                FontId::proportional(13.),
-                BERRY,
-            );
+            if !desktop || self.catalog.is_empty() {
+                let badge = Rect::from_center_size(min + vec2(172., 26.), vec2(54., 24.));
+                painter.rect_filled(badge, 12, blush);
+                painter.text(
+                    badge.center(),
+                    Align2::CENTER_CENTER,
+                    format!("{:.0}%", zoom * 100.),
+                    FontId::proportional(13.),
+                    BERRY,
+                );
+            } else {
+                painter.text(
+                    min + vec2(89., 39.),
+                    Align2::CENTER_CENTER,
+                    format!("{:.0}%", zoom * 100.),
+                    FontId::proportional(10.),
+                    BERRY,
+                );
+            }
             painter.line_segment(
                 [min + vec2(16., 48.), min + vec2(196., 48.)],
                 Stroke::new(1., blush),
             );
             for (index, &(label, item)) in ITEMS[..count].iter().enumerate() {
-                let label = if item == Action::Playback && *paused {
+                let label = if desktop && !self.catalog.is_empty() {
+                    match item {
+                        Action::ZoomIn => "放大",
+                        Action::ZoomOut => "缩小",
+                        Action::Reset => "适应画面",
+                        Action::Playback => {
+                            if *paused {
+                                "继续播放"
+                            } else {
+                                "暂停播放"
+                            }
+                        }
+                        Action::Close => "收起菜单",
+                        Action::Quit => "退出 moeland",
+                    }
+                } else if item == Action::Playback && *paused {
                     "Resume"
                 } else {
                     label
@@ -162,12 +225,6 @@ impl Controls {
                 if response.clicked() {
                     action = Some(item);
                 }
-            }
-            if ui.input(|i| {
-                i.pointer.primary_pressed()
-                    && i.pointer.interact_pos().is_some_and(|p| !panel.contains(p))
-            }) {
-                action = Some(Action::Close);
             }
         });
         if let Some(item) = action {
@@ -192,8 +249,8 @@ impl Controls {
     }
 }
 
-const INK: Color = Color::from_rgb(85, 53, 69);
-const BERRY: Color = Color::from_rgb(170, 56, 97);
+pub(super) const INK: Color = Color::from_rgb(85, 53, 69);
+pub(super) const BERRY: Color = Color::from_rgb(170, 56, 97);
 
 fn bunny(p: &Painter, c: Pos2) {
     use egui::epaint::EllipseShape;

@@ -1,3 +1,4 @@
+pub mod ipc;
 use anyhow::{Context, Result, ensure};
 use moeland_scene::{ModelData, references};
 use std::{fs, path::Path};

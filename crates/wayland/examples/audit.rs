@@ -183,8 +183,9 @@ impl Audit {
 
     fn render(&mut self, path: &Path, record: &mut Value) -> Result<()> {
         let start = Instant::now();
-        let files = ModelFiles::read(path)?;
+        moeland_scene::references(&std::fs::read(path)?)?;
         record["manifest"] = json!(true);
+        let files = ModelFiles::read(path)?;
         let mut scene = Scene::new(&self.device, &self.queue, files.data())?;
         record["gpu"] = json!(true);
         record["load_ms"] = json!(start.elapsed().as_secs_f64() * 1000.);

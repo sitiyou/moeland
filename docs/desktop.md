@@ -1,0 +1,48 @@
+# Wayland 桌面使用
+
+先在仓库根目录运行 `cargo build --locked --release --bins`。启动和控制对应 `target/release/moeland`、`target/release/moelandctl`。两者不依赖 GTK。默认只索引传入清单的所在目录及其子目录。要访问全部本地模型，在 `$XDG_CONFIG_HOME/moeland/config.toml`（通常是 `~/.config/moeland/config.toml`）指定模型库。路径使用绝对路径，TOML 不展开环境变量。
+
+```toml
+library = "/path/to/models"
+model = "/path/to/models/Sample/Sample.model3.json"
+paused = false
+locked = false
+tray = false
+# output = "OUTPUT-NAME"
+# font = "/path/to/cjk.ttf"
+```
+
+命令行参数优先于 model。配置文件可省略。使用 tray 时需要会话 D-Bus 与 StatusNotifierWatcher。托盘左键恢复显示并解除穿透，菜单也能操作播放和可见性。字体默认通过 fc-match 选取，指定文件时使用第一张字体。启动检查中文菜单与日文样例的字形。配置、索引或加载错误会显示原因。
+
+## 右键与终端
+
+「更多」进入动作、表情、衣装、模型库、桌面和显示器。仅显示模型实际提供的演出分类。点左右箭头或滚动翻页，点返回回到上一层。模型名过长时省略尾部，终端搜索可看完整相对路径。切换模型会复位相机与播放。未启用托盘时仍可通过本机套接字恢复。
+
+```bash
+ctl=target/release/moelandctl
+"$ctl" status
+"$ctl" list 'Model02-01'
+"$ctl" load 'Sample/Sample.model3.json'
+"$ctl" commands
+"$ctl" play motion/Idle/0 1
+"$ctl" stop motion
+"$ctl" lock
+"$ctl" hide
+"$ctl" restore
+```
+
+| 命令 | 作用 |
+|---|---|
+| status / parameters / commands | 读取当前输出、资源提示、暂停与性能、逐层参数或可选命令 |
+| list [关键词] / refresh | 搜索相对路径，或重新索引清单。当前模型仍存在时保持选中。刷新失败保留原索引 |
+| load 相对路径 / reload | 选取列表中的完整 ID 或重载当前模型。新场景创建成功后交换 |
+| outputs / output 名称 | 列出可用显示器或将当前角色移到指定输出 |
+| play ID [优先级] / stop 类别 | 播放动作、表情、衣装或恢复默认。优先级默认 1 |
+| set 参数 值 / reset 参数 | 手动锁定数值或解除锁定 |
+| pause / resume | 暂停或恢复时钟 |
+| show / hide / lock / unlock | 显隐、开启或关闭整个图层的输入穿透 |
+| restore / quit | 恢复显示并解锁，或退出进程 |
+
+每个 XDG_RUNTIME_DIR 运行一个实例。使用私有目录中的 moeland.sock，客户端每次连接发送一行 JSON 字符串数组，如 `["play","motion/Idle/0","1"]`。服务端响应一行含 ok 或 error 的 JSON 对象。moelandctl 在失败时返回非零退出码。锁定或隐藏前会检查恢复套接字。路径和命令仅面向同一用户的本地应用。
+
+每个实例使用一个活动输出。移屏时重建图层，保留姿势、参数锁定、缩放和时钟，在新屏右下角重新定位。热拔当前屏幕时，迁移到仍连接的首个输出，日志与 status.migration 记录原因。所有屏幕都断开时退出并报告错误。没有全局指针权限，开启穿透后无法继续局部跟踪。Surface 失效时先尝试重新配置，设备丢失或重新配置失败时重建一次查看器，连续失败会上报。

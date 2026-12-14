@@ -146,6 +146,9 @@ impl Pose {
     pub fn commands(&self) -> &[Command] {
         &self.playback.commands
     }
+    pub fn selected(&self) -> Vec<&str> {
+        self.playback.selected()
+    }
     pub fn warnings(&self) -> &[String] {
         &self.playback.warnings
     }
@@ -181,6 +184,12 @@ impl Pose {
         Ok(())
     }
 
+    pub fn invalidate(&mut self) {
+        self.parts.fill(f32::NAN);
+        for p in &mut self.parameters {
+            p.dirty = true;
+        }
+    }
     pub fn parameters(&self) -> &[Parameter] {
         &self.parameters
     }
