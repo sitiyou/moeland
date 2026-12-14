@@ -44,7 +44,21 @@ fn main() -> Result<()> {
         let status = moeland::ipc::request(&["status".into()])?;
         Ok(serde_json::from_value(status["origin"].clone())?)
     };
+    let capture = |[x, y]: [i32; 2]| -> Result<()> {
+        if let Some(dir) = std::env::var_os("MOELAND_TEST_FRAMES") {
+            let path = std::path::PathBuf::from(dir).join(format!("{x}_{y}.png"));
+            ensure!(
+                std::process::Command::new("grim")
+                    .arg(path)
+                    .status()?
+                    .success(),
+                "screenshot failed"
+            );
+        }
+        Ok(())
+    };
     let start = origin()?;
+    capture(start)?;
     let status = moeland::ipc::request(&["status".into()])?;
     let [width, height]: [u32; 2] = serde_json::from_value(status["logical"].clone())?;
     // Start on the portrait of a newly opened, bottom-right anchored viewer.
@@ -101,6 +115,7 @@ fn main() -> Result<()> {
         [60, 60],
         [right, 60],
         [right, bottom],
+        [w as i32 / 2, bottom],
         [60, h as i32 - 60],
         [expected[0] + grip[0], expected[1] + grip[1]],
     ]
@@ -126,6 +141,15 @@ fn main() -> Result<()> {
             (y - grip[1] - previous[1]).into(),
         );
         sync()?;
+        if [x, y] == [w as i32 / 2, bottom] {
+            // Sample mid-drag too. A release may hide a stale viewport by
+            // triggering a new frame with the correct crop.
+            pointer.motion(time + 230, 0., -48.);
+            sync()?;
+            capture([x - grip[0], y - grip[1] - 48])?;
+            pointer.motion(time + 260, 0., 48.);
+            sync()?;
+        }
         pointer.button(time + 280, 0x110, ButtonState::Released);
         sync()?;
         previous = [x - grip[0], y - grip[1]];
@@ -134,6 +158,7 @@ fn main() -> Result<()> {
             actual == previous,
             "corner drag {i}: expected {previous:?}, got {actual:?}"
         );
+        capture(actual)?;
         if [x, y] == [right, bottom] {
             // The bottom sliver is shorter than the menu. Open it, click
             // Close, then check that making room didn't move the portrait.

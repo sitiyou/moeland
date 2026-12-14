@@ -5,10 +5,11 @@ import io
 import json
 import os
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 
 def sway(command):
@@ -33,6 +34,39 @@ def click(n):
     button(n, True)
     button(n, False)
     time.sleep(0.22)
+
+
+def check_crops(folder, start, scale):
+    # A correct origin alone is insufficient: a compositor may fit the entire
+    # portrait into the visible area. Compare it with the same frozen pixels.
+    sx, sy = start
+    reference = Image.open(folder / f"{sx}_{sy}.png").convert("RGB")
+    width, height = reference.size
+    errors = []
+    for frame in folder.glob("*.png"):
+        x, y = map(int, frame.stem.split("_"))
+        if (x, y) == (sx, sy):
+            continue
+        dx, dy = round((sx - x) * scale), round((sy - y) * scale)
+        left, top = max(0, round(x * scale)), max(0, round(y * scale))
+        right, bottom = min(width, width - dx), min(height, height - dy)
+        actual = Image.open(frame).convert("RGB").crop((left, top, right, bottom))
+        expected = reference.crop((left + dx, top + dy, right + dx, bottom + dy))
+        if scale in (1, 2):
+            diff = ImageChops.difference(actual, expected)
+            assert diff.getbbox() is None, (frame.name, diff.getbbox())
+        else:
+            # Fractional positions can sample between adjacent pixels.
+            low = expected.filter(ImageFilter.MinFilter(3))
+            high = expected.filter(ImageFilter.MaxFilter(3))
+            diff = ImageChops.add(
+                ImageChops.subtract(low, actual), ImageChops.subtract(actual, high)
+            )
+        error = max(ImageStat.Stat(diff).mean)
+        assert error < 0.5, (frame.name, error)
+        errors.append(error)
+    assert len(errors) == 7, errors
+    print("maximum crop error", max(errors), flush=True)
 
 
 def check(binary, manifest, scale):
@@ -64,11 +98,20 @@ def check(binary, manifest, scale):
         larger = bounds()
         assert larger[1] < before[1], (before, larger)
         cursor(x, y)
-        subprocess.run(
-            [binary.parent / "examples" / "drag-test"],
-            check=True,
-            env=dict(os.environ, MOELAND_TEST_DISPLAY=os.environ["XDG_RUNTIME_DIR"]),
-        )
+        subprocess.run([binary.parent / "moelandctl", "pause"], check=True)
+        time.sleep(0.2)
+        with tempfile.TemporaryDirectory() as frames:
+            subprocess.run(
+                [binary.parent / "examples" / "drag-test"],
+                check=True,
+                env=dict(
+                    os.environ,
+                    MOELAND_TEST_DISPLAY=os.environ["XDG_RUNTIME_DIR"],
+                    MOELAND_TEST_FRAMES=frames,
+                ),
+            )
+            check_crops(Path(frames), (w - 462, h - 660), scale)
+        subprocess.run([binary.parent / "moelandctl", "resume"], check=True)
         time.sleep(0.2)
         moved = bounds()
         dx, dy = 190, 80

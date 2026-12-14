@@ -1,8 +1,10 @@
+mod crop;
 mod desktop;
 mod library;
 mod placement;
 mod tray;
 use anyhow::{Context, Result, ensure};
+use crop::Crop;
 use desktop::Desktop;
 use ksni::blocking::TrayMethods;
 use moeland::ModelFiles;
@@ -153,13 +155,12 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
     input.damage_buffer(0, 0, 1, 1);
     let window = compositor.create_surface(&qh, ());
     let child = subcompositor.get_subsurface(&window, &input, &qh, ());
-    child.set_desync();
+    // Keep the child synchronized. The crop and subsurface position must
+    // take effect on the same parent commit, even when paused.
     window.set_input_region(Some(&empty));
     empty.destroy();
     let viewport = viewporter.get_viewport(&window, &qh, ());
-    viewport.set_destination(logical[0] as i32, logical[1] as i32);
-    let mut origin = app.placement.origin;
-    child.set_position(origin[0], origin[1]);
+    let mut last_crop: Option<Crop> = None;
     input.commit();
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::VULKAN,
@@ -234,8 +235,6 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         if viewer.viewport() != desired {
             let old = viewer.viewport().logical;
             viewer.resize(desired)?;
-            let [w, h] = desired.logical;
-            viewport.set_destination(w as i32, h as i32);
             // Keep the pointer on the same silhouette until the resized
             // asynchronous alpha mask arrives, including on consecutive ticks.
             for rect in &mut model_region {
@@ -268,16 +267,31 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
             desktop.catalog(&mut app, viewer.scene().pose());
             app.open_catalog = false;
         }
+        let position = app.origin();
+        let crop = Crop::new(position, work, desired)?;
+        if last_crop
+            .as_ref()
+            .is_none_or(|prev| prev.source != crop.source || prev.size != crop.size)
+        {
+            // Submit the source and destination with the matching GPU buffer.
+            // Hyprland may retain the old sampling region on a bufferless
+            // commit, even when the model is paused.
+            let [x, y, w, h] = crop.source;
+            viewport.set_source(x, y, w, h);
+            viewport.set_destination(crop.size[0], crop.size[1]);
+            app.dirty = true;
+        }
         if app.dirty {
             app.controls.hidden = desktop.hidden;
             if let Err(error) = viewer.draw(&mut app.controls) {
                 let msg = error.to_string();
                 if msg.starts_with("retry frame:") {
+                    last_crop = None;
                     eprintln!("{error:#}");
                     if !app.pending {
-                        window.frame(&qh, ());
+                        input.frame(&qh, ());
                         app.pending = true;
-                        window.commit();
+                        input.commit();
                     }
                     queue.blocking_dispatch(&mut app)?;
                     continue;
@@ -292,6 +306,7 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
                 }
                 return Err(error);
             }
+            commit_input = true;
             desktop.recovering = false;
             desktop
                 .first
@@ -315,12 +330,8 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
                     eprintln!("menu: {error:#}");
                 }
                 app.dirty = true;
-                continue;
             }
-            if std::mem::take(&mut app.controls.catalog.repaint) {
-                app.dirty = true;
-                continue;
-            }
+            app.dirty |= std::mem::take(&mut app.controls.catalog.repaint);
         }
         if let Some(mask) = viewer.poll_mask()? {
             model_region = mask;
@@ -328,7 +339,6 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         if !desktop.hidden && !app.controls.is_open() {
             app.placement.keep_reachable(&model_region);
         }
-        let position = app.origin();
         let bounds = if desktop.locked || desktop.hidden {
             Vec::new()
         } else if app.placement.dragging() {
@@ -342,11 +352,14 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
                 .map(|[x, y, w, h]| [x + position[0], y + position[1], w, h])
                 .collect()
         };
-        if origin != position {
-            origin = position;
-            child.set_position(origin[0], origin[1]);
+        if last_crop
+            .as_ref()
+            .is_none_or(|prev| prev.position != crop.position)
+        {
+            child.set_position(crop.position[0], crop.position[1]);
             commit_input = true;
         }
+        last_crop = Some(crop);
         if last_region.as_ref() != Some(&bounds) {
             let region = compositor.create_region(&qh, ());
             for &[x, y, w, h] in &bounds {
@@ -357,23 +370,23 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
             last_region = Some(bounds);
             commit_input = true;
         }
-        if commit_input {
-            input.commit();
-        }
         // One callback at a time. Idle gaps between blinks need time but no GPU work.
         if (!desktop.hidden && viewer.scene().pose().needs_tick()) || viewer.mask_pending() {
             if !app.pending {
                 previous.get_or_insert_with(Instant::now);
-                window.frame(&qh, ());
+                input.frame(&qh, ());
                 app.pending = true;
-                window.commit();
+                commit_input = true;
             }
         } else {
             previous = None;
         }
 
-        // A menu action can change the zoom during layout, even when paused.
-        if app.controls.zoom().max(1.) != surface_zoom {
+        if commit_input {
+            input.commit();
+        }
+        // Menu layout and a new alpha mask can change placement after drawing.
+        if app.dirty || app.origin() != position || app.controls.zoom().max(1.) != surface_zoom {
             continue;
         }
         conn.flush()?;
