@@ -61,6 +61,32 @@ fn main() -> Result<()> {
     capture(start)?;
     let status = moeland::ipc::request(&["status".into()])?;
     let [width, height]: [u32; 2] = serde_json::from_value(status["logical"].clone())?;
+    if status["canvas"] != status["logical"] {
+        // Sway's cursor set command defers motion until button release.
+        // Inject real relative motion during the grab instead.
+        let [cx, cy]: [i32; 2] = serde_json::from_value(status["canvas_origin"].clone())?;
+        pointer.motion_absolute(10, width / 2, height / 2, width, height);
+        sync()?;
+        let mut delta = [0, 0];
+        for (t, dx, dy) in [(100, 120, -80), (400, -120, 80)] {
+            pointer.button(t, 0x110, ButtonState::Pressed);
+            sync()?;
+            pointer.motion(t + 70, dx.into(), dy.into());
+            sync()?;
+            delta[0] += dx;
+            delta[1] += dy;
+            let current = moeland::ipc::request(&["status".into()])?;
+            let actual: [i32; 2] = serde_json::from_value(current["canvas_origin"].clone())?;
+            ensure!(
+                actual == [cx + delta[0], cy + delta[1]],
+                "pan {delta:?} moved to {actual:?}"
+            );
+            capture(actual)?;
+            pointer.button(t + 140, 0x110, ButtonState::Released);
+            sync()?;
+        }
+        return Ok(());
+    }
     // Start on the portrait of a newly opened, bottom-right anchored viewer.
     let [w, h] = [
         u32::try_from(start[0])? + width,

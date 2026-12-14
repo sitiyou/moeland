@@ -1,11 +1,13 @@
 use crate::SIZE;
+use moeland_scene::Camera;
 
 #[derive(Default)]
 pub struct Placement {
     pub work: [u32; 2],
+    // Full canvas in output coordinates, before viewport clipping.
     pub origin: [i32; 2],
+    pub canvas: [u32; 2],
     grab: Option<Grab>,
-    size: [u32; 2],
     // Remember the unclamped centre, including half-pixel positions. Zooming
     // against a screen edge then back out must restore the original location.
     center2: [i32; 2],
@@ -22,7 +24,7 @@ impl Placement {
     pub fn initial(work: [u32; 2]) -> Self {
         let mut placement = Self {
             work,
-            size: Self::base(work),
+            canvas: Self::base(work),
             ..Default::default()
         };
         placement.origin = placement.limit();
@@ -34,40 +36,60 @@ impl Placement {
         std::array::from_fn(|i| work[i].min(SIZE[i]))
     }
 
+    /// The virtual canvas can be larger than the output. Allocate only
+    /// one output's worth of pixels and pan over the rest in the projection.
     pub fn size(&self) -> [u32; 2] {
-        self.size
+        std::array::from_fn(|i| self.canvas[i].min(self.work[i]))
     }
 
-    pub fn max_zoom(&self) -> f32 {
-        let [w, h] = Self::base(self.work);
-        (self.work[0] as f32 / w as f32).min(self.work[1] as f32 / h as f32)
+    pub fn viewport_origin(&self) -> [i32; 2] {
+        let limit = self.limit();
+        std::array::from_fn(|i| {
+            // Pan within the oversized canvas first. Only the remaining
+            // displacement moves the rendered surface past the output edge.
+            let pan = self.origin[i].clamp(limit[i].min(0), 0);
+            self.origin[i] - pan
+        })
+    }
+
+    pub fn camera(&self, zoom: f32) -> Camera {
+        let size = self.size();
+        let view = self.viewport_origin();
+        Camera {
+            extent: std::array::from_fn(|i| self.canvas[i] as f32 / size[i] as f32 * zoom.min(1.)),
+            offset: std::array::from_fn(|i| {
+                let displacement = self.origin[i] - view[i];
+                (displacement as f32 + (self.canvas[i] - size[i]) as f32 * 0.5) / size[i] as f32
+            }),
+        }
     }
 
     fn limit(&self) -> [i32; 2] {
-        std::array::from_fn(|i| (self.work[i] - self.size[i]) as i32)
+        std::array::from_fn(|i| self.work[i] as i32 - self.canvas[i] as i32)
     }
 
     fn remember_center(&mut self) {
         let limit = self.limit();
         self.overflow = std::array::from_fn(|i| !(0..=limit[i]).contains(&self.origin[i]));
-        self.center2 = std::array::from_fn(|i| 2 * self.origin[i] + self.size[i] as i32);
+        self.center2 = std::array::from_fn(|i| 2 * self.origin[i] + self.canvas[i] as i32);
     }
 
     pub fn resize(&mut self, work: [u32; 2], zoom: f32) {
         let base = Self::base(work);
-        let size =
-            std::array::from_fn(|i| ((base[i] as f32 * zoom.max(1.)).round() as u32).min(work[i]));
-        if self.work == work && self.size == size {
+        let size = std::array::from_fn(|i| (base[i] as f32 * zoom.max(1.)).round() as u32);
+        if self.work == work && self.canvas == size {
             return;
         }
         self.work = work;
-        self.size = size;
+        self.canvas = size;
         let previous = self.origin;
         let limit = self.limit();
         self.origin = std::array::from_fn(|i| {
             let center = (self.center2[i] - size[i] as i32) / 2;
             if self.overflow[i] {
-                self.constrain(i, center, 1)
+                self.constrain(i, center)
+            } else if limit[i] < 0 {
+                limit[i] / 2
             } else {
                 center.clamp(0, limit[i])
             }
@@ -79,7 +101,7 @@ impl Placement {
         }
     }
 
-    /// Pointer events always belong to the fixed work-area surface.
+    /// Pointer events always belong to the fixed full-output surface.
     pub fn local(origin: [i32; 2], point: [f32; 2]) -> [f32; 2] {
         std::array::from_fn(|i| point[i] - origin[i] as f32)
     }
@@ -89,7 +111,7 @@ impl Placement {
     }
 
     pub fn begin(&mut self, point: [f32; 2]) {
-        // Hyprland can send (-1, -1) on enter before the first real motion.
+        // A compositor may send negative coordinates on enter before the first real motion.
         self.grab = Some(if point.iter().any(|&v| v < 0.) {
             Grab::AwaitingPosition
         } else {
@@ -101,7 +123,7 @@ impl Placement {
         match self.grab {
             Some(Grab::Offset(offset)) => {
                 self.origin = std::array::from_fn(|i| {
-                    self.constrain(i, (point[i] - offset[i]).round() as i32, 1)
+                    self.constrain(i, (point[i] - offset[i]).round() as i32)
                 });
                 self.remember_center();
             }
@@ -112,20 +134,30 @@ impl Placement {
 
     // Keep some overlap even when the compositor delivers motion outside
     // the output. A fully occluded surface may stop receiving frame callbacks.
-    fn constrain(&self, axis: usize, value: i32, overlap: i32) -> i32 {
-        let size = self.size[axis] as i32;
-        let overlap = overlap.min(size);
-        value.clamp(overlap - size, self.work[axis] as i32 - overlap)
+    fn constrain(&self, axis: usize, value: i32) -> i32 {
+        value.clamp(1 - self.canvas[axis] as i32, self.work[axis] as i32 - 1)
     }
 
     pub fn showing(&self, minimum: [i32; 2]) -> [i32; 2] {
-        std::array::from_fn(|i| self.constrain(i, self.origin[i], minimum[i]))
+        let view = self.viewport_origin();
+        let size = self.size();
+        std::array::from_fn(|i| {
+            let overlap = minimum[i].min(size[i] as i32);
+            view[i].clamp(overlap - size[i] as i32, self.work[i] as i32 - overlap)
+        })
     }
 
     pub fn restore(&mut self) {
         self.end();
         if self.overflow.contains(&true) {
-            self.origin = self.showing(self.size.map(|v| v as i32));
+            let limit = self.limit();
+            self.origin = std::array::from_fn(|i| {
+                if limit[i] < 0 {
+                    limit[i] / 2
+                } else {
+                    self.origin[i].clamp(0, limit[i])
+                }
+            });
             self.remember_center();
         }
     }
@@ -136,6 +168,7 @@ impl Placement {
         if self.dragging() || !self.overflow.contains(&true) {
             return;
         }
+        let view = self.viewport_origin();
         let mut best = i64::MAX;
         let mut origin = self.origin;
         for rect in mask {
@@ -144,7 +177,8 @@ impl Placement {
                 let inset = 24.min((work - 1) / 2);
                 let first = rect[i];
                 let last = first + rect[i + 2] - 1;
-                self.origin[i].clamp(inset - last, work - 1 - inset - first)
+                // The GPU mask is local to the viewport, not the virtual canvas.
+                self.origin[i] + (view[i].clamp(inset - last, work - 1 - inset - first) - view[i])
             });
             let distance = (0..2)
                 .map(|i| i64::from(candidate[i] - self.origin[i]).pow(2))
@@ -271,13 +305,47 @@ mod tests {
         p.resize(work, 1.1_f32.powi(7));
         assert_eq!(p.size(), [818, 1169]);
         assert_eq!(p.origin, [775, 230]);
-        p.resize(work, p.max_zoom());
+        p.resize(work, 1399. / 600.);
         assert_eq!(p.size(), [979, 1399]);
         assert_eq!(p.origin[1], 0);
         p.resize(work, 1.);
         assert_eq!(p.origin, [974, 657]);
         p.resize(work, 0.5);
         assert_eq!(p.size(), SIZE);
+    }
+
+    #[test]
+    fn oversized_canvas_pans_without_growing_the_buffer_or_losing_the_grab() {
+        let work = [1280, 900];
+        let mut p = Placement::initial(work);
+        p.resize(work, 10.);
+        assert_eq!(p.canvas, [4200, 6000]);
+        assert_eq!(p.size(), work);
+        assert_eq!(p.camera(10.).offset, [0., 0.]);
+        p.begin([640., 450.]);
+        p.drag([960., 225.]);
+        assert_eq!(p.viewport_origin(), [0, 0]);
+        assert_eq!(p.camera(10.).offset, [0.25, -0.25]);
+        assert_eq!(Placement::local(p.origin, [960., 225.]), [2100., 3000.]);
+        p.end();
+        p.restore();
+        assert_eq!(p.camera(10.).offset, [0., 0.]);
+        p.resize(work, 1.);
+        assert_eq!(p.origin, [430, 150]);
+    }
+
+    #[test]
+    fn zoom_past_one_then_both_axes_and_back_preserves_the_original_anchor() {
+        let work = [1280, 900];
+        let mut p = Placement::initial(work);
+        p.resize(work, 2.);
+        assert_eq!(p.size(), [840, 900]);
+        assert_eq!(p.camera(2.).extent, [1., 1200. / 900.]);
+        assert_eq!(p.viewport_origin(), [440, 0]);
+        p.resize(work, 10.);
+        assert_eq!(p.viewport_origin(), [0, 0]);
+        p.resize(work, 1.);
+        assert_eq!(p.origin, [860, 300]);
     }
 
     #[test]

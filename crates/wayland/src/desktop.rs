@@ -99,6 +99,7 @@ impl Desktop {
                     json!({"model":self.path,"indexed":self.library.models.len(),"hidden":self.hidden,"locked":self.locked,
                     "paused":pose.paused(),"elapsed":pose.elapsed(),"physics":pose.has_physics(),"warnings":pose.warnings(),"selected":pose.selected(),
                     "output":self.output,"migration":self.migration,"scale":app.scale,"origin":app.origin(),
+                    "canvas":app.placement.canvas,"canvas_origin":app.placement.origin,
                     "logical":viewer.viewport().logical,"buffer":viewer.viewport().buffer(u32::MAX)?,"zoom":app.controls.zoom(),"first_submit_ms":self.first,
                     "switch_ms":self.switches,"frame_ms":percentiles,"frames":times.len()}),
                 );

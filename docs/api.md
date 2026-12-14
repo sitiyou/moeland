@@ -41,8 +41,9 @@ queue.submit([encoder.finish()]);
 
 - `Scene::new` 同步解码并上传。源字节只借用到该调用返回。创建、编码和提交需使用同一设备与队列。
 - `encode` 清空指定的单采样颜色目标，写入透明背景与模型。若有其他图层，先绘制到独立纹理，再合成。带遮罩的预处理可能通过队列更新资源。一次编码后应先提交再复用同一 Scene。
+- `encode_camera` 接受自定义 `Camera`。`extent` 表示完整画布的宽高各为渲染目标的多少倍，`offset` 表示画布中心相对目标中心的位移，以目标宽高为单位，向右、向下为正。两轴共用一个等比缩放因子。
 - `mesh_bounds` 在绘制后返回当前姿势的近似矩形。原点在左上，单位为目标像素。遮罩与纹理透明度未参与此计算。
-- `Viewer::new` 是包含呈现的便利入口。能力由宿主传入，`can_quit` 控制退出项，`builtin_menu` 控制内置 UI。调用 `draw(&mut controls)` 才提交并呈现。零尺寸、错误的模型引用、未知参数、缺失的渲染能力和取帧错误向上传递。
+- `Viewer::new` 是包含呈现的便利入口。能力由宿主传入，`can_quit` 控制退出项，`builtin_menu` 控制内置 UI。调用 `draw(&mut controls)` 提交并呈现。宿主自行控制镜头时可调用 `draw_with_camera(&mut controls, Some(camera))`。零尺寸、错误的模型引用、未知参数、缺失的渲染能力和取帧错误向上传递。
 
 ## 网页嵌入
 
@@ -82,7 +83,7 @@ player.free();
 
 调用者持有时钟。Wayland 使用单调时钟与 wl_surface.frame，网页使用 requestAnimationFrame。暂停或隐藏后重新建立时间基准。调用 `advance` 不会自动提交 GPU 帧，手动修改、尺寸变化和菜单输入仍需调用 `draw`。自动参数不变时无需重画。若只需 CPU 采样，可通过 `Pose::from_model` 从 Ayagami 模型创建独立姿势，见 [check-poses](../crates/scene/examples/check-poses.rs)。
 
-- 跟踪只接收桌面输入区或网页 Canvas 内的坐标。宿主把向下为正的像素 Y 转为向上为正的视线。鼠标离开时回正。头部使用对应方向可用范围的 65%，身体 25%，眼球使用完整范围，以指数平滑减小跳变。
+- 跟踪只接收桌面输入区或网页 Canvas 内的坐标。宿主把向下为正的像素 Y 转为向上为正的视线。桌面指针离开输入区后保持最后的视线目标，重新进入后继续跟踪。网页示例在指针离开 Canvas 时回正。头部使用对应方向可用范围的 65%，身体 25%，眼球使用完整范围，以指数平滑减小跳变。
 - 自动驱动识别 ParamAngleX/Y、ParamBodyAngleX/Y、ParamEyeBallX/Y、ParamEyeOpen、ParamEyeLOpen、ParamEyeROpen 和 ParamBreath。眨眼在睁眼默认值与 0 之间插值，避免进入某些转换模型的负数特殊表情。呼吸和眨眼是程序生成的周期变化。
 - [预览页](../web/app.js) 展示时间推进与内置菜单，[调参台](../web/editor.js) 展示纯 DOM 控制。后者不推进时间，便于独立观察单个参数。
 

@@ -78,6 +78,12 @@ def test(page, model, url, parameter):
     expect(zoom).to_have_text("110%")
     page.click("#less")
     expect(zoom).to_have_text("100%")
+    page.locator("#more").evaluate("b => { for (let i=0; i<28; i++) b.click() }")
+    expect(zoom).to_have_text("1000%")
+    page.click("#less")
+    expect(zoom).to_have_text("985%")
+    page.locator("#less").evaluate("b => { for (let i=0; i<24; i++) b.click() }")
+    expect(zoom).to_have_text("100%")
     page.set_viewport_size({"width": 390, "height": 720})
     page.wait_for_timeout(350)
     assert has_portrait(capture()), "empty mobile canvas"

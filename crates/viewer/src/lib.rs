@@ -6,7 +6,7 @@ mod menu;
 use anyhow::{Context, Result, bail, ensure};
 pub use catalog::Catalog;
 pub use menu::Controls;
-use moeland_scene::{ModelData, Scene};
+use moeland_scene::{Camera, ModelData, Scene};
 use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy)]
@@ -193,6 +193,16 @@ impl<'a> Viewer<'a> {
         self.scene.into_pose()
     }
     pub fn draw(&mut self, controls: &mut Controls) -> Result<()> {
+        self.draw_with_camera(controls, None)
+    }
+
+    /// A host that resizes its surface to implement zoom supplies the
+    /// remaining camera transform for that surface here.
+    pub fn draw_with_camera(
+        &mut self,
+        controls: &mut Controls,
+        camera: Option<Camera>,
+    ) -> Result<()> {
         self.check_device()?;
         use wgpu::CurrentSurfaceTexture as Frame;
         let mut acquired = self.surface.get_current_texture();
@@ -243,8 +253,9 @@ impl<'a> Viewer<'a> {
                 ..Default::default()
             });
         } else {
+            let camera = camera.unwrap_or_else(|| Camera::centered(controls.zoom()));
             self.scene
-                .encode(&mut encoder, &frame.texture, controls.camera_zoom())?;
+                .encode_camera(&mut encoder, &frame.texture, camera)?;
         }
         #[cfg(not(target_arch = "wasm32"))]
         self.mask.encode(&self.device, &mut encoder, &view);

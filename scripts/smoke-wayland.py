@@ -69,6 +69,41 @@ def check_crops(folder, start, scale):
     print("maximum crop error", max(errors), flush=True)
 
 
+def check_panel_and_gaze(cli, w, h):
+    def tracking():
+        values = json.loads(subprocess.check_output([cli, "parameters"]))
+        return next(p["layers"]["tracking"] for p in values if p["id"] == "ParamAngleY")
+
+    # Reserve the same strip as a desktop panel, without moving the overlay.
+    sway("bar moeland-test position top")
+    sway("bar moeland-test height 41")
+    try:
+        for _ in range(50):
+            workspaces = json.loads(
+                subprocess.check_output(["swaymsg", "-rt", "get_workspaces"])
+            )
+            if workspaces[0]["rect"]["y"] == 41:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("test panel did not reserve 41 pixels")
+        for offset, direction in [(360, 1), (240, -1)]:
+            cursor(w - 210, h - offset)
+            time.sleep(0.7)
+            before = tracking()
+            assert before * direction > 0.1, before
+            cursor(30, 90)
+            time.sleep(0.7)
+            after = tracking()
+            assert abs(before - after) < 0.1, (before, after)
+        status = json.loads(subprocess.check_output([cli, "status"]))
+        assert status["origin"] == [w - 420, h - 600], status
+        print("full output and gaze across pointer leave passed", flush=True)
+    finally:
+        sway("bar moeland-test mode invisible")
+        time.sleep(0.25)
+
+
 def check(binary, manifest, scale):
     sway(f"output HEADLESS-1 scale {scale}")
     time.sleep(0.3)
@@ -88,6 +123,8 @@ def check(binary, manifest, scale):
         before = bounds()
         assert before, "blank overlay"
         w, h = (round(v / scale) for v in baseline.size)
+        if scale == 1:
+            check_panel_and_gaze(binary.parent / "moelandctl", w, h)
         x, y = w - 210, h - 360
         cursor(x, y)
         click(3)
@@ -134,7 +171,7 @@ def check(binary, manifest, scale):
         status = json.loads(
             subprocess.check_output([binary.parent / "moelandctl", "status"])
         )
-        assert abs(status["zoom"] - min(1.21, h / 600)) < 0.001, status
+        assert abs(status["zoom"] - 1.21) < 0.001, status
 
         if scale == 2:
             assert status["origin"][1] < 0, status

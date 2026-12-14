@@ -57,9 +57,12 @@ uv run --no-project --with playwright --with pillow python scripts/smoke-scale.p
 
 ### 桌面放大回归
 
-Sample 在旧版放大至 110% 时，576 像素高的轮廓就会被截到 600。改为随模型扩展画布后，在隔离 Sway 的 1920 × 1440 输出上，轮廓高度随缩放比例从 576 增至 1382，达到 240% 工作区上限后反向滚动，逐档回到原始位置和大小。另在隔离 Hyprland 上放大七档至约 195%，实际画布 818 × 1169，轮廓距上下边缘各有 24 和 20 像素。四档输出缩放下均验证了放大后的拖动与菜单点击，2 倍输出时向上拖动 80 个逻辑像素，画布纵坐标从 60 变为 -20。继续放大后测试 restore 将画布移回工作区。
+在隔离 Sway 的 1920 × 1440 输出上暂停 Sample，逐档放大到 10 倍。完整画布达到 4200 × 6000，渲染缓冲区保持在 1920 × 1440 以内。继续放大两次后反向一格，缩放回到约 985%，逐档缩小到 100% 后位置和轮廓尺寸复原。再次放大至 10 倍，虚拟指针向右拖 120、向上拖 80 个逻辑像素，比较平移前后对应的 1600 × 1200 区域，各通道平均误差小于 0.001（满量程 255）。松手后重新抓取并拖回原处，像素完全一致。Chromium 也验证了上限、反向一格和回到 100%。
+
+使用 SetA Model02 在 100%、125%、150%、200% 输出缩放下验证越界拖动与菜单点击。在 100% 下额外加入高 41 像素的顶栏，确认角色位置不变。分别从人物上半部和下半部移入透明区，确认 ParamAngleY 跟踪值保持原方向，变化小于 0.1。
 
 ```bash
+cargo build --locked --bins --example drag-test
 MOELAND_MODE=1920x1440 scripts/sway-test.sh uv run --no-project --with pillow python scripts/smoke-zoom.py "/path/to/models/Sample/Sample.model3.json"
 ```
 

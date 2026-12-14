@@ -29,7 +29,6 @@ pub struct Controls {
     position: Option<Pos2>,
     events: Vec<Event>,
     steps: i32,
-    surface_zoom_limit: Option<f32>,
     bounds: Option<[i32; 4]>,
     action_hovered: bool,
     pub quit: bool,
@@ -71,14 +70,9 @@ impl Controls {
         self.steps
     }
     pub fn set_steps(&mut self, steps: i32) {
-        self.steps = steps.clamp(-10, 12);
-        // Keep at most one partial step at the work-area limit, so one
-        // downward scroll always shrinks the model even after a long scroll.
-        if let Some(limit) = self.surface_zoom_limit {
-            while self.steps > 0 && 1.1_f32.powi(self.steps - 1) >= limit {
-                self.steps -= 1;
-            }
-        }
+        // 1.1^24 < 10 < 1.1^25. Keep only one partial step at the top
+        // so extra scrolls never delay the first step back down.
+        self.steps = steps.clamp(-10, 25);
     }
     pub fn reset_view(&mut self) {
         self.steps = 0;
@@ -91,25 +85,8 @@ impl Controls {
         self.events.clear();
     }
 
-    /// The desktop host grows the surface itself above 100%. An embedded
-    /// canvas keeps its host-defined size and uses camera zoom throughout.
-    pub fn set_surface_zoom_limit(&mut self, limit: f32) {
-        self.surface_zoom_limit = Some(limit);
-        self.set_steps(self.steps);
-    }
-
     pub fn zoom(&self) -> f32 {
-        let zoom = 1.1_f32.powi(self.steps);
-        self.surface_zoom_limit
-            .map_or(zoom, |limit| zoom.min(limit))
-    }
-
-    pub(crate) fn camera_zoom(&self) -> f32 {
-        if self.surface_zoom_limit.is_some() {
-            self.zoom().min(1.)
-        } else {
-            self.zoom()
-        }
+        1.1_f32.powi(self.steps).min(10.)
     }
 
     pub fn scroll(&mut self, up: bool) {
@@ -397,21 +374,16 @@ mod tests {
     }
 
     #[test]
-    fn desktop_zoom_uses_each_scale_once_and_reverses_at_the_limit() {
+    fn zoom_reverses_immediately_after_scrolling_past_ten_times() {
         let mut state = Controls::default();
-        state.set_surface_zoom_limit(1.2);
-        for _ in 0..10 {
+        for _ in 0..40 {
             state.scroll(true);
         }
-        assert_eq!(state.zoom(), 1.2);
-        assert_eq!(state.camera_zoom(), 1.);
-        state.scroll(false);
-        assert_eq!(state.zoom(), 1.1);
-        state.set_steps(-2);
-        assert_eq!(state.camera_zoom(), state.zoom());
-        let mut embedded = Controls::default();
-        embedded.scroll(true);
-        assert_eq!(embedded.camera_zoom(), 1.1);
+        assert_eq!(state.zoom(), 10.);
+        for step in (0..25).rev() {
+            state.scroll(false);
+            assert_eq!(state.zoom(), 1.1_f32.powi(step));
+        }
     }
 
     #[test]

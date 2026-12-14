@@ -35,6 +35,32 @@ impl ModelData<'_> {
     }
 }
 
+/// Virtual canvas dimensions and displacement from the target centre,
+/// in fractions of the target size. Positive displacement moves right/down.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Camera {
+    pub extent: [f32; 2],
+    pub offset: [f32; 2],
+}
+
+impl Camera {
+    pub fn centered(zoom: f32) -> Self {
+        Self {
+            extent: [zoom; 2],
+            offset: [0.; 2],
+        }
+    }
+
+    fn transform(self, canvas: &CanvasProperties, viewport: Vec2) -> Affine2 {
+        let extent = Vec2::from_array(self.extent);
+        let fit = (viewport / canvas.dimensions * extent).min_element();
+        let ndc = 2. * fit / viewport;
+        let offset = (canvas.center - canvas.dimensions * 0.5) * vec2(1., -1.);
+        let pan = Vec2::from_array(self.offset) * vec2(2., -2.);
+        Affine2::from_translation(offset * ndc + pan) * Affine2::from_scale(canvas.scale * ndc)
+    }
+}
+
 pub struct Scene {
     renderer: ModelRenderer<ParsedModel, Arc<ParsedModel>>,
     canvas: CanvasProperties,
@@ -111,7 +137,8 @@ impl Scene {
     pub fn model_point(&self, size: [u32; 2], zoom: f32, position: [f32; 2]) -> [f32; 2] {
         let viewport = UVec2::from_array(size).as_vec2();
         let ndc = (Vec2::from_array(position) * 2. / viewport - Vec2::ONE) * vec2(1., -1.);
-        (fit(&self.canvas, viewport, zoom)
+        (Camera::centered(zoom)
+            .transform(&self.canvas, viewport)
             .inverse()
             .transform_point2(ndc)
             * vec2(1., -1.))
@@ -122,7 +149,7 @@ impl Scene {
     /// Texture alpha and clipping masks can make some of these pixels transparent.
     pub fn mesh_bounds(&mut self, size: [u32; 2], zoom: f32) -> Vec<[i32; 4]> {
         let viewport = UVec2::from_array(size).as_vec2();
-        let camera = fit(&self.canvas, viewport, zoom);
+        let camera = Camera::centered(zoom).transform(&self.canvas, viewport);
         let driver = self.renderer.driver();
         self.model
             .artmeshes()
@@ -154,7 +181,20 @@ impl Scene {
         target: &wgpu::Texture,
         zoom: f32,
     ) -> Result<()> {
-        ensure!(zoom.is_finite() && zoom > 0., "invalid zoom");
+        self.encode_camera(encoder, target, Camera::centered(zoom))
+    }
+
+    pub fn encode_camera(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::Texture,
+        camera: Camera,
+    ) -> Result<()> {
+        ensure!(
+            camera.extent.iter().all(|&v| v.is_finite() && v > 0.)
+                && camera.offset.iter().all(|v| v.is_finite()),
+            "invalid camera"
+        );
         ensure!(
             matches!(
                 target.format(),
@@ -168,7 +208,7 @@ impl Scene {
         let dims = UVec2::new(target.width(), target.height());
         let view = target.create_view(&Default::default());
         let options = RenderOptions {
-            transform: fit(&self.canvas, dims.as_vec2(), zoom),
+            transform: camera.transform(&self.canvas, dims.as_vec2()),
             mask_dimensions: dims,
             colorspace: RenderColorspace::SRgb,
         };
@@ -197,16 +237,27 @@ impl Scene {
     }
 }
 
-fn fit(canvas: &CanvasProperties, viewport: Vec2, zoom: f32) -> Affine2 {
-    let fit = (viewport / canvas.dimensions).min_element() * zoom;
-    let ndc = 2. * fit / viewport;
-    let offset = (canvas.center - canvas.dimensions * 0.5) * vec2(1., -1.);
-    Affine2::from_translation(offset * ndc) * Affine2::from_scale(canvas.scale * ndc)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn virtual_canvas_preserves_pixel_scale_when_only_height_is_clipped() {
+        let c = CanvasProperties {
+            dimensions: vec2(420., 600.),
+            center: vec2(210., 300.),
+            scale: 1.,
+        };
+        let target = vec2(840., 900.);
+        let camera = Camera {
+            extent: [1., 1200. / 900.],
+            offset: [0., 0.1],
+        };
+        let projection = camera.transform(&c, target);
+        let pixels = |point| projection.transform_point2(point) * target * vec2(0.5, -0.5);
+        assert!(pixels(Vec2::ZERO).abs_diff_eq(vec2(0., 90.), 1e-4));
+        assert!(pixels(vec2(50., 50.)).abs_diff_eq(vec2(100., -10.), 1e-4));
+    }
+
     #[test]
     fn tall_canvas_fits_without_stretch() {
         let c = CanvasProperties {
@@ -214,7 +265,7 @@ mod tests {
             center: vec2(50., 100.),
             scale: 100.,
         };
-        let fit = fit(&c, Vec2::splat(400.), 1.);
+        let fit = Camera::centered(1.).transform(&c, Vec2::splat(400.));
         assert_eq!(fit.transform_point2(vec2(0.5, 1.)), vec2(0.5, 1.));
     }
 }

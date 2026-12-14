@@ -11,6 +11,20 @@ pub struct Crop {
 }
 
 impl Crop {
+    /// Map a model or menu hit rectangle to the visible part of the parent.
+    pub fn input_rect(&self, origin: [i32; 2], mut rect: [i32; 4]) -> Option<[i32; 4]> {
+        for i in 0..2 {
+            let start = origin[i] + rect[i];
+            let end = (start + rect[i + 2]).min(self.position[i] + self.size[i]);
+            rect[i] = start.max(self.position[i]);
+            rect[i + 2] = end - rect[i];
+            if rect[i + 2] <= 0 {
+                return None;
+            }
+        }
+        Some(rect)
+    }
+
     pub fn new(origin: [i32; 2], work: [u32; 2], view: Viewport) -> Result<Self> {
         let buffer = view.buffer(u32::MAX)?;
         let position = origin.map(|v| v.max(0));
@@ -39,6 +53,26 @@ impl Crop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hit_regions_follow_the_visible_crop_in_logical_coordinates() {
+        let view = Viewport {
+            logical: [420, 600],
+            scale: 1.5,
+        };
+        let origin = [-80, 600];
+        let crop = Crop::new(origin, [1280, 720], view).unwrap();
+        assert_eq!(crop.input_rect(origin, [0, 0, 80, 10]), None);
+        assert_eq!(crop.input_rect(origin, [100, 120, 10, 30]), None);
+        assert_eq!(
+            crop.input_rect(origin, [70, 90, 25, 45]),
+            Some([0, 690, 15, 30])
+        );
+        assert_eq!(
+            crop.input_rect(origin, [150, 20, 50, 10]),
+            Some([70, 620, 50, 10])
+        );
+    }
 
     #[test]
     fn bottom_edge_shows_only_the_top_of_the_buffer() {

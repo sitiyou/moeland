@@ -110,9 +110,8 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         .bind(&qh, 1..=1, ())
         .context("wl_subcompositor required")?;
     let shm: wl_shm::WlShm = globals.bind(&qh, 1..=1, ()).context("wl_shm required")?;
-    // The layer never moves. Sway and Hyprland use different surface origins
-    // during implicit grabs, so moving the pointer target can feed its own
-    // displacement back into the next motion event.
+    // Moving the input surface during a grab can feed its displacement
+    // back into the next pointer event. Keep it fixed on the output.
     let input = compositor.create_surface(&qh, ());
     let layer = shell.get_layer_surface(
         &input,
@@ -129,6 +128,9 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
     layer.set_anchor(
         layer::Anchor::Top | layer::Anchor::Left | layer::Anchor::Bottom | layer::Anchor::Right,
     );
+    // Use the full output coordinate space, including areas reserved by
+    // panels. Only the input region below should intercept pointer events.
+    layer.set_exclusive_zone(-1);
     layer.set_keyboard_interactivity(layer::KeyboardInteractivity::None);
     input.commit();
 
@@ -138,8 +140,6 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
     ensure!(!app.closed, "layer closed before first frame");
     let mut work = app.placement.work;
     ensure!(!work.contains(&0), "empty layer work area");
-    app.controls
-        .set_surface_zoom_limit(app.placement.max_zoom());
     app.controls.set_steps(desktop.zoom);
     app.placement.resize(work, app.controls.zoom());
     let logical = app.placement.size();
@@ -213,6 +213,7 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
 
     let mut last_submit: Option<Instant> = None;
 
+    let mut last_camera = None;
     let mut last_region = None;
     let mut model_region: Vec<[i32; 4]> = Vec::new();
     let mut previous = None;
@@ -222,12 +223,12 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
             work = app.placement.work;
             ensure!(!work.contains(&0), "empty layer work area");
             work_view.set_destination(work[0] as i32, work[1] as i32);
-            app.controls
-                .set_surface_zoom_limit(app.placement.max_zoom());
             commit_input = true;
         }
-        let surface_zoom = app.controls.zoom().max(1.);
-        app.placement.resize(work, surface_zoom);
+        let zoom = app.controls.zoom();
+        app.placement.resize(work, zoom);
+        let camera = app.placement.camera(zoom);
+        app.dirty |= last_camera != Some(camera);
         if app.controls.is_open() {
             app.controls.constrain_menu(app.origin(), work);
         }
@@ -277,7 +278,7 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
             .is_none_or(|prev| prev.source != crop.source || prev.size != crop.size)
         {
             // Submit the source and destination with the matching GPU buffer.
-            // Hyprland may retain the old sampling region on a bufferless
+            // A compositor may retain the old sampling region on a bufferless
             // commit, even when the model is paused.
             let [x, y, w, h] = crop.source;
             viewport.set_source(x, y, w, h);
@@ -286,7 +287,7 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         }
         if app.dirty {
             app.controls.hidden = desktop.hidden;
-            if let Err(error) = viewer.draw(&mut app.controls) {
+            if let Err(error) = viewer.draw_with_camera(&mut app.controls, Some(camera)) {
                 let msg = error.to_string();
                 if msg.starts_with("retry frame:") {
                     last_crop = None;
@@ -310,6 +311,7 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
                 return Err(error);
             }
             commit_input = true;
+            last_camera = Some(camera);
             desktop.recovering = false;
             desktop
                 .first
@@ -350,14 +352,14 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         let bounds = if inactive {
             Vec::new()
         } else if dragging {
-            // Hyprland can end the grab if a fast move leaves the old alpha mask.
+            // A compositor can end the grab if a fast move leaves the old alpha mask.
             vec![[0, 0, work[0] as i32, work[1] as i32]]
         } else {
             model_region
                 .iter()
                 .copied()
                 .chain(app.controls.menu_bounds())
-                .map(|[x, y, w, h]| [x + position[0], y + position[1], w, h])
+                .filter_map(|rect| crop.input_rect(position, rect))
                 .collect()
         };
         if last_crop
@@ -394,7 +396,7 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
             input.commit();
         }
         // Menu layout and a new alpha mask can change placement after drawing.
-        if app.dirty || app.origin() != position || app.controls.zoom().max(1.) != surface_zoom {
+        if app.dirty || app.origin() != position || app.controls.zoom() != zoom {
             continue;
         }
         conn.flush()?;
@@ -480,7 +482,8 @@ struct App {
 impl App {
     fn pointer_left(&mut self) {
         self.placement.end();
-        self.gaze = Some([0., 0.]);
+        // Leaving the input region (including a gap in the silhouette)
+        // ends interaction but preserves the last gaze target.
         self.dirty |= self.controls.pointer_gone();
     }
 
@@ -490,7 +493,7 @@ impl App {
         if self.controls.is_open() {
             self.placement.showing(Controls::DESKTOP_MENU_SIZE)
         } else {
-            self.placement.origin
+            self.placement.viewport_origin()
         }
     }
 }
@@ -627,6 +630,7 @@ impl Dispatch<wl_seat::WlSeat, ()> for App {
                     .get_or_insert_with(|| Pointer::new(seat, app.cursors.as_ref(), qh));
             } else if let Some(pointer) = app.pointer.take() {
                 app.pointer_left();
+                app.gaze = Some([0., 0.]);
                 pointer.release();
             }
         }
@@ -694,7 +698,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
                 }
                 let local = Placement::local(app.origin(), app.position);
                 if !app.controls.is_open() {
-                    app.gaze = Some(gaze(local, app.placement.size()));
+                    app.gaze = Some(gaze(
+                        Placement::local(app.placement.origin, app.position),
+                        app.placement.canvas,
+                    ));
                     return;
                 }
                 app.controls.pointer(local[0], local[1], None);
