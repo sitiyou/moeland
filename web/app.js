@@ -129,20 +129,30 @@ bind(byId("more"), "click", () => viewer.scroll(true));
 bind(byId("menu"), "click", () => viewer.menu(canvas.clientWidth - 224, canvas.clientHeight - 254));
 bind(canvas, "contextmenu", e => viewer.menu(e.offsetX, e.offsetY));
 bind(canvas, "wheel", e => e.deltaY !== 0 && viewer.scroll(e.deltaY < 0));
+
+// Listen on the whole stage so the panel and canvas menu keep gaze alive.
+// Leave native scrolling, selection and button handling to the panel.
 function gaze(x, y) {
-  viewer.lookAt(x, y);
-  wake();
-  return false;
+  if (!viewer) return;
+  try {
+    viewer.lookAt(x, y);
+    wake();
+  } catch (error) { report(error); }
 }
 
-bind(canvas, "pointerleave", () => gaze(0, 0));
+const stage = byId("stage");
+stage.addEventListener("pointerleave", () => gaze(0, 0));
+stage.addEventListener("pointermove", e => {
+  if (!viewer) return;
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const unit = v => Math.max(-1, Math.min(1, v));
+  gaze(unit(2 * (e.clientX - rect.left) / rect.width - 1),
+       unit(1 - 2 * (e.clientY - rect.top) / rect.height));
+});
+
 for (const type of ["pointermove", "pointerdown", "pointerup"]) {
   bind(canvas, type, e => {
-    if (!viewer.menuOpen && type === "pointermove") {
-      const rect = canvas.getBoundingClientRect();
-      const unit = v => Math.max(-1, Math.min(1, v));
-      return gaze(unit(2 * e.offsetX / rect.width - 1), unit(1 - 2 * e.offsetY / rect.height));
-    }
     if (!viewer.menuOpen || (e.button !== 0 && type !== "pointermove")) return false;
     if (type === "pointerdown") canvas.setPointerCapture(e.pointerId);
     viewer.pointer(e.offsetX, e.offsetY, type === "pointermove" ? undefined : type === "pointerdown");

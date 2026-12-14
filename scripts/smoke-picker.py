@@ -102,6 +102,28 @@ def check(binary, manifest):
         assert not selected["paused"] and {expression, outfit} <= set(
             selected["selected"]
         )
+
+        # Converted portraits often replace all six gaze channels with
+        # constants. Test the final eye values, not just the tracking layer.
+        def eyes():
+            return {p["id"]: p["value"] for p in ctl("parameters")}
+
+        expressions = [c for c in commands if c["kind"] == "expression"]
+        if len(expressions) >= 3 and expressions[2]["label"] == "平常":
+            assert expressions[2]["id"] in at(60, 170, 1)["selected"]
+            at(60, 25)
+            top = eyes()
+            at(110, 366)
+            bottom = eyes()
+            assert top["ParamEyeBallY"] > 0.1 and bottom["ParamEyeBallY"] < -0.1
+            input_at(1260, 830)
+            assert eyes()["ParamEyeBallX"] > 0.5
+            at(261, 23, 1)
+            input_at(200, 50)
+            assert eyes()["ParamEyeBallX"] < -0.5
+            input_at(1070, 540, 3)
+            x, y, w, h = ctl("status")["menu"]
+            print("Gaze on panel, outside portrait and after expression confirmed")
         at(106, 62, 1)
         assert at(60, 134)["preview"] == motions[0]
         scrolled = at(60, 134, 5)

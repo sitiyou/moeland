@@ -277,7 +277,7 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
             }
         }
         if let Some([x, y]) = app.gaze.take() {
-            scene.pose_mut().look_at(x, y)?;
+            scene.look_at(x, y)?;
         }
         if desktop.hidden || (scene.pose().paused() && !scene.preview_needs_tick()) {
             previous = None;
@@ -440,7 +440,6 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         let pose = viewer.scene().pose();
         let refresh = !desktop.hidden
             && !pose.paused()
-            && !app.controls.is_open()
             && app.tracking.is_some()
             && app.pointer.is_some()
             && pose.tracks_cursor();
@@ -569,8 +568,7 @@ impl App {
             return;
         };
         cursor.start(&pointer.device, qh);
-        if !self.controls.is_open()
-            && !self.placement.dragging()
+        if !self.placement.dragging()
             && let Some(point) =
                 cursor.position(self.scale, pointer.focused().then_some(self.position))
         {
@@ -813,16 +811,17 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
                     app.placement.drag(app.position);
                     return;
                 }
-                let local = Placement::local(app.origin(), app.position);
+                // A menu consumes clicks, but movement is still a gaze target.
+                app.gaze = Some(gaze(
+                    app.position,
+                    app.placement.origin,
+                    app.placement.canvas,
+                    app.placement.work,
+                ));
                 if !app.controls.is_open() {
-                    app.gaze = Some(gaze(
-                        Placement::local(app.placement.origin, app.position),
-                        [0, 0],
-                        app.placement.canvas,
-                        app.placement.canvas,
-                    ));
                     return;
                 }
+                let local = Placement::local(app.origin(), app.position);
                 app.controls.pointer(local[0], local[1], None);
             }
             Event::Button {

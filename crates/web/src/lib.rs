@@ -210,11 +210,7 @@ impl Moeland {
 
     #[wasm_bindgen(js_name = lookAt)]
     pub fn look_at(&mut self, x: f32, y: f32) -> Result<(), JsError> {
-        self.viewer
-            .scene_mut()
-            .pose_mut()
-            .look_at(x, y)
-            .map_err(error)
+        self.viewer.scene_mut().look_at(x, y).map_err(error)
     }
 
     /// Host supplies a delta in seconds. True means an automatic value changed.

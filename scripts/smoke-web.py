@@ -43,7 +43,7 @@ def test(page, model, url, parameter):
         const draw = Moeland.prototype.draw;
         window.steps = [];
         window.submissions = 0;
-        Moeland.prototype.advance = function(dt) { steps.push(dt); return advance.call(this,dt); };
+        Moeland.prototype.advance = function(dt) { window.activePlayer = this; steps.push(dt); return advance.call(this,dt); };
         Moeland.prototype.draw = function() { submissions++; return draw.call(this); };
     }""")
     page.wait_for_function("steps.length > 3")
@@ -58,6 +58,48 @@ def test(page, model, url, parameter):
         "suspended time leaked into physics"
     )
     page.click("#studio")
+    neutral = page.locator(".choice-group:visible .choice-grid button", has_text="平常")
+    if neutral.count() and page.evaluate(
+        "activePlayer.parameters().some(p => p.id === 'ParamEyeBallX')"
+    ):
+        neutral.first.click()
+        page.locator("#panel strong").hover()
+        page.wait_for_function(
+            "activePlayer.parameters().find(p => p.id === 'ParamEyeBallX').value < -0.5"
+        )
+        bounds = canvas.bounding_box()
+        page.mouse.move(
+            bounds["x"] + bounds["width"] * 0.9, bounds["y"] + bounds["height"] / 2
+        )
+        page.wait_for_function(
+            "activePlayer.parameters().find(p => p.id === 'ParamEyeBallX').value > 0.5"
+        )
+        page.locator(".choice-group:visible .choice-hint button").click()
+        # Start both previews from one frozen pose. Change the pointer only
+        # after cloning, so a preview that never follows it yields equal pixels.
+        page.click("#pause")
+        frozen = capture()
+
+        def preview_at(x):
+            page.evaluate(
+                """x => {
+                const p = activePlayer;
+                p.preview();
+                p.lookAt(0, 0);
+                p.preview(p.commands().find(c => c.kind === "expression" && c.label === "平常").id);
+                p.lookAt(x, 0);
+                for (let i = 0; i < 30; ++i) p.advance(1 / 60);
+                p.draw();
+            }""",
+                x,
+            )
+            return capture()
+
+        assert difference(preview_at(-0.8), preview_at(0.8)) > 8, "preview ignored gaze"
+        page.evaluate("activePlayer.preview(); activePlayer.draw()")
+        assert difference(frozen, capture()) <= 1, "preview moved the paused portrait"
+        page.click("#pause")
+        print("Web gaze on panel, canvas and expression preview passed")
     wardrobe = page.locator(".categories button", has_text="衣装")
     if wardrobe.count():
         wardrobe.click()

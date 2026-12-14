@@ -127,7 +127,14 @@ impl Layer {
         self.priority = if id.is_some() { priority } else { 0 };
         Ok(())
     }
-    fn update(&mut self, values: &mut [f32], dt: f32, clips: &[Clip], commands: &[Command]) {
+    fn update(
+        &mut self,
+        values: &mut [f32],
+        dt: f32,
+        clips: &[Clip],
+        commands: &[Command],
+        expression_base: impl Fn(usize, f32) -> f32,
+    ) {
         self.age += dt as f64;
         let age = self.age as f32;
         let k = weight(age, self.release);
@@ -172,7 +179,13 @@ impl Layer {
                 }
                 Content::Expression(ops) => {
                     for &(idx, blend, v) in ops {
-                        apply(idx, transform(blend, v), weight(age, clip.fade_in));
+                        // Add and Multiply already operate on the live value.
+                        // Only a replacement needs its own tracked target.
+                        let target = match blend {
+                            Blend::Overwrite => expression_base(idx, v),
+                            Blend::Add | Blend::Multiply => v,
+                        };
+                        apply(idx, transform(blend, target), weight(age, clip.fade_in));
                     }
                 }
                 Content::Outfit(..) => unreachable!(),
@@ -484,11 +497,17 @@ impl Playback {
     }
     pub fn animate(&mut self, values: &mut [f32], dt: f32) {
         self.dirty = false;
-        self.motion.update(values, dt, &self.clips, &self.commands);
+        self.motion
+            .update(values, dt, &self.clips, &self.commands, |_, v| v);
     }
-    pub fn express(&mut self, values: &mut [f32], dt: f32) {
+    pub fn express(
+        &mut self,
+        values: &mut [f32],
+        dt: f32,
+        expression_base: impl Fn(usize, f32) -> f32,
+    ) {
         self.expression
-            .update(values, dt, &self.clips, &self.commands);
+            .update(values, dt, &self.clips, &self.commands, expression_base);
         if let Some((idx, i)) = self.outfit {
             values[idx] = i as f32;
         }
@@ -560,7 +579,7 @@ mod tests {
         }
         let sample = |p: &mut Playback, dt| {
             let mut v = [1., 0.];
-            p.express(&mut v, dt);
+            p.express(&mut v, dt, |_, v| v);
             v
         };
         p.play("smile", 3).unwrap();
@@ -576,6 +595,29 @@ mod tests {
         p.stop("expression").unwrap();
         assert_eq!(sample(&mut p, 0.2), [1., 3.]);
     }
+    #[test]
+    fn expression_overwrites_follow_live_targets_without_doubling_add_or_multiply() {
+        let mut layer = Layer::init(3);
+        let clips = [Clip {
+            content: Content::Expression(vec![
+                (0, Blend::Overwrite, 0.),
+                (1, Blend::Add, 0.25),
+                (2, Blend::Multiply, 0.5),
+            ]),
+            fade_in: 0.2,
+            fade_out: 0.2,
+        }];
+        layer.start(Some(0), 1, &clips).unwrap();
+        for look in [0.5, -0.5] {
+            let mut values = [look; 3];
+            layer.update(&mut values, 0.2, &clips, &[], |i, base| {
+                assert_eq!(i, 0);
+                base + look
+            });
+            assert_eq!(values, [look, look + 0.25, look * 0.5]);
+        }
+    }
+
     #[test]
     fn preview_keeps_its_fade_progress_and_paused_choices_take_effect() {
         let mut live = Playback {
@@ -598,11 +640,11 @@ mod tests {
         );
         let mut trial = live.clone();
         trial.play("smile", 1).unwrap();
-        trial.express(&mut [0.], 0.1);
+        trial.express(&mut [0.], 0.1, |_, v| v);
         assert!(live.selected().is_empty());
         let sample = |p: &mut Playback| {
             let mut v = [0.];
-            p.express(&mut v, 0.);
+            p.express(&mut v, 0., |_, v| v);
             v[0]
         };
         live.choose("smile", Some(&trial), false).unwrap();
@@ -634,7 +676,7 @@ mod tests {
         });
         for i in 0..60 {
             let mut parts = [0., 1., 0.];
-            p.express(&mut parts, 1. / 120.);
+            p.express(&mut parts, 1. / 120., |_, v| v);
             assert_eq!(parts[0], parts[2]);
             assert_eq!(parts[0] * parts[1], 0.);
             if i == 59 {

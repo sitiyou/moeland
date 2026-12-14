@@ -131,6 +131,15 @@ impl Scene {
         &mut self.pose
     }
 
+    /// Both poses follow the same pointer, even while a preview owns the renderer.
+    pub fn look_at(&mut self, x: f32, y: f32) -> Result<()> {
+        self.pose.look_at(x, y)?;
+        if let Some((_, pose)) = &mut self.preview {
+            pose.look_at(x, y)?;
+        }
+        Ok(())
+    }
+
     /// Preview against an independent clock and physics state. The model,
     /// GPU textures and decoded clips stay shared, and the real pose keeps
     /// its selection, locks and pause state throughout.

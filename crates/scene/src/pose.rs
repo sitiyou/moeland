@@ -56,7 +56,7 @@ impl Parameter {
         changed
     }
 
-    fn gaze_value(&self, direction: Vec2) -> Option<f32> {
+    fn gaze_value(&self, base: f32, direction: Vec2) -> Option<f32> {
         let amount = match self.id.as_str() {
             "ParamAngleX" => direction.x * 0.65,
             "ParamAngleY" => direction.y * 0.65,
@@ -66,12 +66,24 @@ impl Parameter {
             "ParamEyeBallY" => direction.y,
             _ => return None,
         };
-        Some(self.toward(amount).clamp(self.min, self.max))
+        Some(self.toward(base, amount).clamp(self.min, self.max))
     }
 
-    fn toward(&self, direction: f32) -> f32 {
+    /// A static expression can specify where to look at rest. Move from
+    /// that pose toward the available limit, without adding gaze twice.
+    fn follow(&self, base: f32, look: Vec2, blink: f32) -> f32 {
+        match self.id.as_str() {
+            "ParamEyeOpen" | "ParamEyeLOpen" | "ParamEyeROpen" if base > 0. => {
+                // Zero and negative values can select closed or stylized eyes.
+                base * (1. - blink) + 0_f32.clamp(self.min, self.max) * blink
+            }
+            _ => self.gaze_value(base, look).unwrap_or(base),
+        }
+    }
+
+    fn toward(&self, base: f32, direction: f32) -> f32 {
         let limit = if direction < 0. { self.min } else { self.max };
-        self.default + (limit - self.default) * direction.abs()
+        base + (limit - base) * direction.abs()
     }
 }
 
@@ -141,7 +153,7 @@ impl Pose {
         pose.playback = Playback::load(model, &pose.parameters, &m, &files)?;
         pose.values = pose.playback.defaults.clone();
         pose.parts = vec![f32::NAN; pose.playback.parts.len()];
-        pose.playback.express(&mut pose.values, 0.);
+        pose.playback.express(&mut pose.values, 0., |_, v| v);
         Ok(pose)
     }
     pub fn commands(&self) -> &[Command] {
@@ -264,7 +276,7 @@ impl Pose {
     pub fn tracks_cursor(&self) -> bool {
         self.parameters
             .iter()
-            .any(|p| !p.pinned && p.min < p.max && p.gaze_value(Vec2::ZERO).is_some())
+            .any(|p| !p.pinned && p.min < p.max && p.gaze_value(p.default, Vec2::ZERO).is_some())
     }
 
     pub fn needs_tick(&self) -> bool {
@@ -278,7 +290,7 @@ impl Pose {
                             "ParamBreath" | "ParamEyeOpen" | "ParamEyeLOpen" | "ParamEyeROpen" => {
                                 true
                             }
-                            _ => p.gaze_value(self.target).is_some_and(|v| {
+                            _ => p.gaze_value(p.default, self.target).is_some_and(|v| {
                                 self.look != self.target || v != p.layers.tracking
                             }),
                         }
@@ -323,12 +335,10 @@ impl Pose {
             self.values.resize(self.parameters.len(), 0.);
         }
         for (p, v) in self.parameters.iter_mut().zip(&mut self.values) {
-            *v = match p.id.as_str() {
-                "ParamBreath" => p.toward(breath),
-                "ParamEyeOpen" | "ParamEyeLOpen" | "ParamEyeROpen" => {
-                    p.default * (1. - blink) + 0_f32.clamp(p.min, p.max) * blink
-                }
-                _ => p.gaze_value(self.look).unwrap_or(p.default),
+            *v = if p.id == "ParamBreath" {
+                p.toward(p.default, breath)
+            } else {
+                p.follow(p.default, self.look, blink)
             };
             p.layers.tracking = *v;
         }
@@ -336,7 +346,9 @@ impl Pose {
         for (p, &v) in self.parameters.iter_mut().zip(&self.values) {
             p.layers.motion = v
         }
-        self.playback.express(&mut self.values, dt);
+        self.playback.express(&mut self.values, dt, |idx, base| {
+            self.parameters[idx].follow(base, self.look, blink)
+        });
         for (p, v) in self.parameters.iter_mut().zip(&mut self.values) {
             *v = v.clamp(p.min, p.max);
             p.layers.expression = *v;
@@ -386,6 +398,29 @@ mod tests {
             Parameter::new("ParamEyeOpen".into(), -4., 2., 1.).unwrap(),
             Parameter::new("ParamBreath".into(), 0., 1., 0.).unwrap(),
         ])
+    }
+
+    #[test]
+    fn gaze_uses_remaining_range_from_the_expression_pose() {
+        let eye = Parameter::new("ParamEyeBallX".into(), -1., 1., 0.).unwrap();
+        assert_eq!(eye.follow(0.5, Vec2::ZERO, 0.), 0.5);
+        assert_eq!(eye.follow(0.5, Vec2::new(0.5, 0.), 0.), 0.75);
+        assert_eq!(eye.follow(0.5, Vec2::new(-0.5, 0.), 0.), -0.25);
+        assert_eq!(eye.follow(-1., Vec2::X, 0.), 1.);
+        let pose = sample();
+        let head = &pose.parameters()[0];
+        assert_eq!(head.follow(-10., Vec2::Y, 0.), 16.);
+        assert_eq!(head.follow(-10., -Vec2::Y, 0.), -13.25);
+    }
+
+    #[test]
+    fn blink_respects_expression_openness_and_special_eyes() {
+        let pose = sample();
+        let eye = &pose.parameters()[1];
+        assert_eq!(eye.follow(0.5, Vec2::X, 0.5), 0.25);
+        assert_eq!(eye.follow(0.5, Vec2::X, 1.), 0.);
+        assert_eq!(eye.follow(0., Vec2::Y, 0.), 0.);
+        assert_eq!(eye.follow(-1., Vec2::Y, 1.), -1.);
     }
 
     #[test]

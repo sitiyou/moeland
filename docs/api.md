@@ -85,8 +85,8 @@ player.free();
 
 调用者持有时钟。Wayland 使用单调时钟与 wl_surface.frame，网页使用 requestAnimationFrame。暂停或隐藏后重新建立时间基准。调用 `advance` 不会自动提交 GPU 帧，手动修改、尺寸变化和菜单输入仍需调用 `draw`。自动参数不变时无需重画。若只需 CPU 采样，可通过 `Pose::from_model` 从 Ayagami 模型创建独立姿势，见 [check-poses](../crates/scene/examples/check-poses.rs)。
 
-- 宿主把向下为正的像素 Y 转为向上为正的视线。桌面端使用当前显示器的光标位置，按输出缩放换算为逻辑坐标。视线以角色画布中心为原点，在画布外仍随指针移动。只有局部坐标时，指针离开输入区后保持最后的视线目标。网页示例在指针离开 Canvas 时回正。头部使用对应方向可用范围的 65%，身体 25%，眼球使用完整范围，以指数平滑减小跳变。
-- 自动驱动识别 ParamAngleX/Y、ParamBodyAngleX/Y、ParamEyeBallX/Y、ParamEyeOpen、ParamEyeLOpen、ParamEyeROpen 和 ParamBreath。眨眼在睁眼默认值与 0 之间插值，避免进入某些转换模型的负数特殊表情。呼吸和眨眼是程序生成的周期变化。
+- 宿主把向下为正的像素 Y 转为向上为正的视线。桌面端使用当前显示器的光标位置，按输出缩放换算为逻辑坐标。视线以角色画布中心为原点，在画布外仍随指针移动。只有局部坐标时，指针离开输入区后保持最后的视线目标。桌面菜单和网页演出面板同时响应操作和视线跟踪。网页示例在指针离开整个预览区时回正。Rust 宿主调用 `Scene::look_at` 可同时更新主姿势和临时预览。头部使用对应方向可用范围的 65%，身体 25%，眼球使用完整范围，以指数平滑减小跳变。
+- 自动驱动识别 ParamAngleX/Y、ParamBodyAngleX/Y、ParamEyeBallX/Y、ParamEyeOpen、ParamEyeLOpen、ParamEyeROpen 和 ParamBreath。眨眼在当前睁眼幅度与 0 之间插值，保留用零和负值表示的闭眼或特殊表情。呼吸和眨眼是程序生成的周期变化。
 - [预览页](../web/app.js) 展示时间推进与内置菜单，[调参台](../web/editor.js) 展示纯 DOM 控制。后者不推进时间，便于独立观察单个参数。
 
 ## 模型资源与播放
@@ -104,5 +104,5 @@ player.stop("motion");
 
 - 命令 ID 按清单组和索引生成，作用域为同一清单。motion/Emote/0、expression/0、outfit/0 分别选择一个动作、表情、衣装。播放优先级为无符号整数，同层低优先级请求返回错误，等优先级允许中断。动作重播从头开始，表情重复选择保持当前混合。stop 接受 motion、expression 和 outfit。
 - 时间按 1/120 秒累计采样，处理顺序为跟踪和周期动画、动作、表情和衣装、物理、手动锁定。锁定参数也参与物理输入。parameters() 的 layers 记录各层处理后的值。网页「演出」面板可查看。只播放清单提供的动画数据，未实现语音或游戏脚本。
-- 动作支持线性、三次贝塞尔、阶梯与反向阶梯，按曲线、清单、文件、默认 0.2 秒的顺序选择过渡时长。循环遵循 Meta.Loop。表情支持 Add、Multiply、Overwrite。互斥部件采用先隐后显的近似过渡，Link 同步。衣装直接选取整数档位，避免从 0 切到 3 时经过中间服装。
+- 动作支持线性、三次贝塞尔、阶梯与反向阶梯，按曲线、清单、文件、默认 0.2 秒的顺序选择过渡时长。循环遵循 Meta.Loop。表情支持 Add、Multiply、Overwrite。静态表情对眼球、头部和身体 X/Y 的 Overwrite 值作为视线回正时的姿势。跟踪从这个值向当前方向的参数边界插值，然后按原有的淡入权重混合。眼睛开合的正值也参与自动眨眼。Add 和 Multiply 已作用于实时值，只计算一次。动作曲线仍按原有规则采样。互斥部件采用先隐后显的近似过渡，Link 同步。衣装直接选取整数档位，避免从 0 切到 3 时经过中间服装。
 - 物理采用 Ayagami compatible 模式，输入支持 X、Angle，输出支持 Angle。参数执行结果、误差和缺失绑定见[验证记录](validation.md)。
