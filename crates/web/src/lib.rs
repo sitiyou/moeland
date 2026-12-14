@@ -137,6 +137,30 @@ impl Moeland {
     pub fn has_physics(&self) -> bool {
         self.viewer.scene().pose().has_physics()
     }
+    /// Omit the ID to cancel the temporary pose.
+    pub fn preview(&mut self, id: Option<String>) -> Result<bool, JsError> {
+        self.viewer
+            .scene_mut()
+            .preview(id.as_deref())
+            .map_err(error)
+    }
+    pub fn choose(&mut self, id: &str) -> Result<(), JsError> {
+        self.viewer.scene_mut().choose(id).map_err(error)
+    }
+    #[wasm_bindgen(js_name = clearChoice)]
+    pub fn clear_choice(&mut self, kind: &str) -> Result<(), JsError> {
+        self.viewer.scene_mut().clear_choice(kind).map_err(error)
+    }
+    #[wasm_bindgen(getter)]
+    pub fn selected(&self) -> Vec<String> {
+        self.viewer
+            .scene()
+            .pose()
+            .selected()
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
     pub fn play(&mut self, id: &str, priority: u32) -> Result<(), JsError> {
         self.viewer
             .scene_mut()
@@ -176,7 +200,7 @@ impl Moeland {
 
     #[wasm_bindgen(getter, js_name = needsTick)]
     pub fn needs_tick(&self) -> bool {
-        self.viewer.scene().pose().needs_tick()
+        self.viewer.scene().pose().needs_tick() || self.viewer.scene().preview_needs_tick()
     }
 
     #[wasm_bindgen(getter)]
@@ -195,11 +219,9 @@ impl Moeland {
 
     /// Host supplies a delta in seconds. True means an automatic value changed.
     pub fn advance(&mut self, seconds: f64) -> Result<bool, JsError> {
-        self.viewer
-            .scene_mut()
-            .pose_mut()
-            .advance(seconds)
-            .map_err(error)
+        let scene = self.viewer.scene_mut();
+        let changed = scene.pose_mut().advance(seconds).map_err(error)?;
+        Ok(scene.advance_preview(seconds).map_err(error)? || changed)
     }
 
     #[wasm_bindgen(js_name = setParameter)]

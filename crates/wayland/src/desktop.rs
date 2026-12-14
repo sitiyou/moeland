@@ -70,7 +70,7 @@ impl Desktop {
         self.path = path;
         self.warn(viewer.scene().pose());
         app.controls.reset_view();
-        self.catalog(app, viewer.scene().pose());
+        app.controls.catalog = moeland_viewer::Catalog::default();
         app.dirty = true;
         self.switches.push(start.elapsed().as_secs_f64() * 1000.);
         if self.switches.len() > 100 {
@@ -86,9 +86,14 @@ impl Desktop {
         args: Vec<String>,
     ) -> Result<Value> {
         let args: Vec<_> = args.iter().map(String::as_str).collect();
+        let preview = viewer.scene().preview_id().map(str::to_owned);
         let pose = viewer.scene_mut().pose_mut();
         match *args.as_slice() {
             ["status"] => {
+                let menu = app.controls.menu_bounds().map(|[x, y, w, h]| {
+                    let [ox, oy] = app.origin();
+                    [x + ox, y + oy, w, h]
+                });
                 let mut times = self.timings.clone();
                 times.sort_by(f64::total_cmp);
                 let percentiles: Vec<_> = [50, 95, 99]
@@ -99,6 +104,8 @@ impl Desktop {
                     json!({"model":self.path,"indexed":self.library.models.len(),"hidden":self.hidden,"locked":self.locked,
                     "paused":pose.paused(),"elapsed":pose.elapsed(),"physics":pose.has_physics(),"warnings":pose.warnings(),"selected":pose.selected(),
                     "output":self.output,"migration":self.migration,"scale":app.scale,"origin":app.origin(),
+                    "menu":menu,"preview":preview,
+                    "cursor_units":app.tracking.as_ref().map(|cursor| cursor.units()),
                     "gaze":app.tracking.as_ref().map_or("local", |cursor| cursor.status()),
                     "canvas":app.placement.canvas,"canvas_origin":app.placement.origin,
                     "logical":viewer.viewport().logical,"buffer":viewer.viewport().buffer(u32::MAX)?,"zoom":app.controls.zoom(),"first_submit_ms":self.first,
@@ -178,25 +185,18 @@ impl Desktop {
 impl Desktop {
     pub fn catalog(&self, app: &mut App, pose: &Pose) {
         let mut menu = moeland_viewer::Catalog::default();
-        let selected = pose.selected();
         for (kind, title) in [
-            ("motion", "动作"),
             ("expression", "表情"),
+            ("motion", "动作"),
             ("outfit", "衣装"),
         ] {
-            let mut entries = vec![];
-            for c in pose.commands().iter().filter(|c| c.kind == kind) {
-                let label = if selected.contains(&c.id.as_str()) {
-                    format!("✓ {}", c.label)
-                } else {
-                    c.label.clone()
-                };
-                entries.push((label, vec!["play".into(), c.id.clone()]));
-            }
-            if !entries.is_empty() {
-                entries.insert(0, ("恢复默认".into(), vec!["stop".into(), kind.into()]));
-                menu.add(title, entries);
-            }
+            let entries = pose
+                .commands()
+                .iter()
+                .filter(|c| c.kind == kind)
+                .map(|c| (c.label.clone(), vec!["play".into(), c.id.clone()]))
+                .collect();
+            menu.add(title, Some(kind), entries);
         }
         let models = self
             .library
@@ -215,9 +215,10 @@ impl Desktop {
                 )
             })
             .collect();
-        menu.add("模型库", models);
+        menu.add("模型库", None, models);
         menu.add(
             "桌面",
+            None,
             vec![
                 ("锁定穿透".into(), vec!["lock".into()]),
                 ("隐藏角色".into(), vec!["hide".into()]),
@@ -226,12 +227,13 @@ impl Desktop {
         );
         menu.add(
             "显示器",
+            None,
             app.outputs
                 .values()
                 .map(|(_, name)| (name.clone(), vec!["output".into(), name.clone()]))
                 .collect(),
         );
-        app.controls.catalog = menu;
+        app.controls.catalog.reopen(menu);
     }
     pub fn font(&self, app: &App) -> Result<()> {
         let (path, index) = if let Some(p) = &self.config.font {

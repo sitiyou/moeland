@@ -15,6 +15,13 @@ pub struct Placement {
     overflow: [bool; 2],
 }
 
+pub struct Frame {
+    pub origin: [i32; 2],
+    pub size: [u32; 2],
+    pub camera: Camera,
+    pub panel: Option<[i32; 2]>,
+}
+
 enum Grab {
     AwaitingPosition,
     Offset([f32; 2]),
@@ -138,13 +145,52 @@ impl Placement {
         value.clamp(1 - self.canvas[axis] as i32, self.work[axis] as i32 - 1)
     }
 
-    pub fn showing(&self, minimum: [i32; 2]) -> [i32; 2] {
+    /// Fit the visible model and its panel in a single buffer. Changing the
+    /// panel never changes the model's anchor, scale or off-screen crop.
+    pub fn frame(&self, zoom: f32, menu: bool) -> Frame {
         let view = self.viewport_origin();
         let size = self.size();
-        std::array::from_fn(|i| {
-            let overlap = minimum[i].min(size[i] as i32);
-            view[i].clamp(overlap - size[i] as i32, self.work[i] as i32 - overlap)
-        })
+        if !menu {
+            return Frame {
+                origin: view,
+                size,
+                camera: self.camera(zoom),
+                panel: None,
+            };
+        }
+        let work = self.work.map(|v| v as i32);
+        let [w, h] = moeland_viewer::Controls::DESKTOP_MENU_SIZE;
+        let center = [0, 1].map(|i| self.origin[i] + self.canvas[i] as i32 / 2);
+        let left = view[0] - w - 8;
+        let right = view[0] + size[0] as i32 + 8;
+        let x = if left >= 0 && (right + w > work[0] || center[0] >= work[0] / 2) {
+            left
+        } else if right + w <= work[0] {
+            right
+        } else if center[0] > work[0] / 2 {
+            0
+        } else {
+            (work[0] - w).max(0)
+        };
+        let panel = [x, (center[1] - h / 2).clamp(0, (work[1] - h).max(0))];
+        let origin = [0, 1].map(|i| view[i].max(0).min(panel[i]));
+        let size = [0, 1].map(|i| {
+            let end = (view[i] + size[i] as i32).max(panel[i] + [w, h][i]);
+            (end.min(work[i]) - origin[i]) as u32
+        });
+        let camera = Camera {
+            extent: [0, 1].map(|i| self.canvas[i] as f32 / size[i] as f32 * zoom.min(1.)),
+            offset: [0, 1].map(|i| {
+                ((self.origin[i] - origin[i]) as f32 + self.canvas[i] as f32 / 2.) / size[i] as f32
+                    - 0.5
+            }),
+        };
+        Frame {
+            origin,
+            size,
+            camera,
+            panel: Some([0, 1].map(|i| panel[i] - origin[i])),
+        }
     }
 
     pub fn restore(&mut self) {
@@ -265,10 +311,12 @@ mod tests {
         assert_eq!(Placement::local(p.origin, [24., 475.]), [279., 60.]);
         p.keep_reachable(&mask);
         assert_eq!(p.origin, [-255, 415]);
+        let frame = p.frame(1., true);
         assert_eq!(
-            p.showing(moeland_viewer::Controls::DESKTOP_MENU_SIZE),
-            [-208, 222]
+            frame.origin,
+            [0, 500 - moeland_viewer::Controls::DESKTOP_MENU_SIZE[1]]
         );
+        assert_eq!(frame.panel.unwrap(), [173, 0]);
         assert_eq!(p.origin, [-255, 415]);
         p.restore();
         assert_eq!(p.origin, [0, 0]);

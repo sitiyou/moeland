@@ -58,6 +58,31 @@ def test(page, model, url, parameter):
         "suspended time leaked into physics"
     )
     page.click("#studio")
+    wardrobe = page.locator(".categories button", has_text="衣装")
+    if wardrobe.count():
+        wardrobe.click()
+        items = page.locator(".choice-group:visible .choice-grid button")
+        if items.count() >= 4:
+            page.click("#pause")
+            page.wait_for_timeout(200)
+            frozen = capture()
+            item = items.nth(3)
+            item.hover()
+            page.wait_for_timeout(500)
+            expect(item).to_have_attribute("aria-pressed", "false")
+            assert difference(frozen, capture()) > 8, "hover did not change portrait"
+            wardrobe.hover()
+            page.wait_for_timeout(200)
+            assert difference(frozen, capture()) <= 1, (
+                "hover failed to restore paused pose"
+            )
+            item.click()
+            expect(item).to_have_attribute("aria-pressed", "true")
+            assert difference(frozen, capture()) > 8, "click did not change outfit"
+            page.locator(".choice-group:visible .choice-hint button").click()
+            assert difference(frozen, capture()) <= 1, "outfit reset failed"
+            page.click("#pause")
+            print("Web hover, rollback, selection and reset passed")
     page.locator("#panel summary").first.click()
     expect(page.locator("#layers div")).to_have_count(6)
     page.click("#studio")
@@ -87,6 +112,12 @@ def test(page, model, url, parameter):
     page.set_viewport_size({"width": 390, "height": 720})
     page.wait_for_timeout(350)
     assert has_portrait(capture()), "empty mobile canvas"
+    page.click("#studio")
+    panel = page.locator("#panel").bounding_box()
+    stage = canvas.bounding_box()
+    assert stage["y"] + stage["height"] <= panel["y"] + 1
+    assert has_portrait(capture()), "mobile panel covered the portrait"
+    page.click("#studio")
     if parameter:
         # A second, independent canvas with DOM UI and no built-in menu.
         page.evaluate("""() => {

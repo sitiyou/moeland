@@ -90,8 +90,21 @@ aside option:checked {background:#ffdae4; color:#742143}
   border:1px solid var(--line); border-radius:18px; box-shadow:0 6px 20px #63394d1a;
 }
 #panel select {min-height:0; min-width:0; padding:6px}
-#commands label {display:flex; gap:8px; align-items:center; margin:6px 0}
-#commands button {padding:4px 10px; font-size:18px}
+#stage:has(#panel:not([hidden])) canvas {left:280px; width:calc(100% - 280px)}
+#commands button {padding:6px; font-size:14px; border-radius:10px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+#commands button[aria-pressed=true] {color:white; background:var(--berry)}
+.categories,.choice-hint {display:flex; gap:4px; align-items:center}
+.categories button {flex:1}
+.choice-hint {justify-content:space-between; font-size:13px; color:#825b6d; margin:6px 0}
+.choice-grid {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; max-height:218px; overflow:auto; overscroll-behavior:contain; padding:3px}
+.choice-grid button:focus-visible {outline-offset:0}
+@media (max-width:680px) {
+  #stage:has(#panel:not([hidden])) canvas {left:0; width:100%; height:54%}
+  #panel {top:auto; bottom:0; left:0; width:100%; height:46%; max-height:none; padding:8px; gap:4px}
+  #panel strong {display:none}
+  .choice-grid {max-height:145px}
+  .choice-hint {margin:4px 0}
+}
 #panel summary {cursor:pointer; color:var(--berry)}
 #inspect {margin-top:6px; width:100%}
 #layers div {display:flex; justify-content:space-between; font:14px/1.8 system-ui; font-variant-numeric:tabular-nums}

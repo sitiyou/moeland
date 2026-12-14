@@ -7,6 +7,7 @@ use ayagami::{
     pose::{Key, Pose},
 };
 
+#[derive(Clone)]
 pub(crate) struct Rig {
     engine: PhysicsEngine,
     state: Pose,

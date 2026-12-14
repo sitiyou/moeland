@@ -35,15 +35,23 @@ RAYON_NUM_THREADS=4 target/release/examples/audit /path/to/models/*/*.model3.jso
 ```bash
 cargo build --locked
 cargo build --locked --example drag-test
-uv run --no-project --with pillow python scripts/smoke-wayland.py /path/to/model.model3.json
+MOELAND_MODE=1920x1440 scripts/sway-test.sh uv run --no-project --with pillow python scripts/smoke-wayland.py /path/to/model.model3.json
 uv run --no-project --with playwright --with pillow python scripts/smoke-scale.py /path/to/model-directory
+```
+
+### 演出面板
+
+使用 SetA Model02（24 个表情、89 个动作、10 套衣装）在隔离 Sway 验证暂停时悬停换装、移开后逐像素复原、点击保留选择、切换表情、按行滚动与重开后恢复动作列表位置。浏览器测试也检查暂停预览、恢复默认和窄屏面板避让。测试素材只在本机读取。
+
+```bash
+scripts/sway-test.sh uv run --no-project --with pillow python scripts/smoke-picker.py /path/to/model.model3.json
 ```
 
 ### Hyprland 拖动回归
 
 在隔离的 Hyprland 0.57.2（1280 × 720）里使用虚拟指针连续移动五次，每次向左 38、向上 16 个逻辑像素。原先移动输入图层后，后续事件中的局部坐标会变化，最终只移动了 76 × 32。改为固定输入表面后，角色原点从 (860, 120) 逐步移至 (670, 40)。增加反向、单步横移 300 像素和松手后继续移动指针的检查。暂停状态下，平移前后对应的 420 × 600 截图像素完全一致。Sway 的四档缩放还会测试松手后在透明处右击及在新位置点菜单。
 
-在 Hyprland 和 Sway 中，依次将角色拖到工作区四角，在每个角松手后重新抓取同一位置，最后拖回起点。右下角测试将指针移至距底边 8 个逻辑像素处，右击打开菜单，点击「收起菜单」后检查位置复原。另有单元测试覆盖透明边距、跨边界缩放和极端拖动。
+在 Hyprland 和 Sway 中，依次将角色拖到工作区四角，在每个角松手后重新抓取同一位置，最后拖回起点。右下角测试将指针移至距底边 8 个逻辑像素处，右击打开菜单，点右上角关闭后检查角色位置保持不变。另有单元测试覆盖透明边距、跨边界缩放和极端拖动。
 
 ### 桌面光标
 
@@ -62,6 +70,8 @@ uv run --no-project --with playwright --with pillow python scripts/smoke-scale.p
 使用 SetA Model02 在 100%、125%、150%、200% 输出缩放下验证越界拖动与菜单点击。在 100% 下额外加入高 41 像素的顶栏，确认角色位置不变。
 
 ### 桌面视线跟踪
+
+125% 缩放下，在隔离 Hyprland 0.57.2 测得逻辑坐标，Sway 则为缓冲区像素。自动校准通过同一个输入区域内的指针事件区分两者。在关闭物理、固定周期参数的测试模型上，静止一秒内角色提交计数不变，透明父表面的单像素更新使移到另一侧的鼠标能再次带动视线。
 
 在隔离 Sway 中使用四档输出缩放，将指针从人物移到透明区，在透明区上下往返，确认 ParamAngleY 跟踪值随方向改变并复原。再从整个画布左侧移至屏幕左边缘，确认 ParamAngleX 仍继续变化。透明区右击无菜单，回到人物后右击可打开菜单。
 

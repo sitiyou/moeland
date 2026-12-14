@@ -76,6 +76,7 @@ impl Parameter {
 }
 
 /// Host-controlled clock and pose. No GPU calls, system clock or event loop.
+#[derive(Clone)]
 pub struct Pose {
     parameters: Vec<Parameter>,
     elapsed: f64,
@@ -159,6 +160,17 @@ impl Pose {
         self.playback.play(id, priority)?;
         self.sample(0.)
     }
+    pub(crate) fn choose(&mut self, id: &str, preview: Option<&Self>) -> Result<()> {
+        self.playback
+            .choose(id, preview.map(|p| &p.playback), self.paused)?;
+        self.sample(0.)
+    }
+
+    pub(crate) fn clear_choice(&mut self, kind: &str) -> Result<()> {
+        self.playback.clear_choice(kind, self.paused)?;
+        self.sample(0.)
+    }
+
     pub fn stop(&mut self, kind: &str) -> Result<()> {
         self.playback.stop(kind)?;
         self.sample(0.)
@@ -247,6 +259,12 @@ impl Pose {
     }
     pub fn elapsed(&self) -> f64 {
         self.elapsed
+    }
+
+    pub fn tracks_cursor(&self) -> bool {
+        self.parameters
+            .iter()
+            .any(|p| !p.pinned && p.min < p.max && p.gaze_value(Vec2::ZERO).is_some())
     }
 
     pub fn needs_tick(&self) -> bool {

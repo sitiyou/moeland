@@ -36,6 +36,7 @@ function tick(now) {
     previous = now;
     if (viewer.advance(dt)) viewer.draw();
     inspect(now);
+    if (motionSelected) syncChoices();
     wake();
   } catch (error) { report(error); }
 }
@@ -92,6 +93,7 @@ async function load(files) {
     const result = await (files ? host.load(files) : host.recover());
     stop();
     viewer = result.player;
+    clearTimeout(hoverTimer);
     setupPanel();
     resize();
     byId("welcome").hidden = true;
@@ -108,7 +110,7 @@ folder.onchange = () => {
   folder.value = "";
   load(files);
 };
-window.addEventListener("pagehide", e => { stop(); if (!e.persisted) host.dispose(); });
+window.addEventListener("pagehide", e => { clearTimeout(hoverTimer); stop(); if (!e.persisted) host.dispose(); });
 window.addEventListener("pageshow", wake);
 
 function bind(element, type, handler) {
@@ -176,33 +178,99 @@ function inspect(now = Infinity) {
   }));
 }
 
+let hoverTimer;
+let selectedIds;
+let choices = [];
+let motionSelected = false;
+function syncChoices() {
+  if (byId("panel").hidden || !choices.length) return;
+  const ids = viewer.selected;
+  if (selectedIds && ids.length === selectedIds.length && ids.every((v, i) => v === selectedIds[i])) return;
+  selectedIds = ids;
+  motionSelected = false;
+  for (const button of choices) {
+    const active = ids.includes(button.value);
+    button.setAttribute("aria-pressed", String(active));
+    if (active && button.dataset.kind === "motion") motionSelected = true;
+  }
+}
+
+function cancelPreview() {
+  clearTimeout(hoverTimer);
+  try {
+    if (viewer?.preview()) draw();
+  } catch (error) { report(error); }
+}
+
 function setupPanel() {
   const commands = viewer.commands();
-  byId("commands").replaceChildren();
-  for (const [kind, title] of [["motion","动作"], ["expression","表情"], ["outfit","衣装"]]) {
+  const container = byId("commands");
+  const tabs = document.createElement("div");
+  tabs.className = "categories";
+  container.replaceChildren(tabs);
+  selectedIds = undefined;
+  choices = [];
+  function button(text, action) {
+    const b = document.createElement("button");
+    b.textContent = text;
+    b.onclick = () => {
+      clearTimeout(hoverTimer);
+      try { action(); } catch (error) { report(error); }
+    };
+    return b;
+  }
+  for (const [kind, title] of [["expression","表情"], ["motion","动作"], ["outfit","衣装"]]) {
     const list = commands.filter(c => c.kind === kind);
     if (!list.length) continue;
-    const label = document.createElement("label");
-    const select = document.createElement("select");
-    select.append(new Option("默认", ""), ...list.map(c =>
-      new Option(c.label + (c.looping ? " ↻" : ""), c.id)));
-    const replay = document.createElement("button");
-    replay.textContent = "↻";
-    replay.setAttribute("aria-label", "重播" + title);
-    replay.hidden = kind !== "motion";
-    const apply = () => {
-      try {
-        if (select.value) viewer.play(select.value, 1);
-        else viewer.stop(kind);
+    const group = document.createElement("div");
+    const tab = button(title, () => {
+      cancelPreview();
+      for (const t of tabs.children) t.setAttribute("aria-pressed", String(t === tab));
+      for (const g of container.querySelectorAll(".choice-group")) g.hidden = g !== group;
+    });
+    group.hidden = !!tabs.childElementCount;
+    group.className = "choice-group";
+    tab.setAttribute("aria-pressed", String(!group.hidden));
+    tabs.append(tab);
+    const reset = button("恢复默认", () => {
+      viewer.clearChoice(kind);
+      draw();
+      syncChoices();
+      inspect();
+    });
+    const hint = document.createElement("div");
+    hint.className = "choice-hint";
+    hint.append("悬停预览 · 点击应用", reset);
+    const grid = document.createElement("div");
+    grid.className = "choice-grid";
+    for (const command of list) {
+      const item = button(command.label + (command.looping ? " ↻" : ""), () => {
+        viewer.choose(command.id);
         draw();
+        syncChoices();
         inspect();
-      } catch (error) { report(error); }
-    };
-    select.onchange = replay.onclick = apply;
-    label.append(title, select, replay);
-    byId("commands").append(label);
+      });
+      item.value = command.id;
+      item.dataset.kind = kind;
+      item.title = command.label;
+      item.onpointerenter = e => {
+        if (e.pointerType === "touch" || e.buttons) return;
+        clearTimeout(hoverTimer);
+        hoverTimer = setTimeout(() => {
+          try {
+            if (item.matches(":hover") && viewer.preview(command.id)) draw();
+          } catch (error) { report(error); }
+        }, 180);
+      };
+      item.onpointerleave = cancelPreview;
+      choices.push(item);
+      grid.append(item);
+    }
+    group.append(hint, grid);
+    container.append(group);
   }
-  if (!commands.length) byId("commands").textContent = "模型没有动作、表情或衣装";
+  if (!commands.length) container.textContent = "模型没有动作、表情或衣装";
+  syncChoices();
   const warnings = viewer.warnings();
   byId("warnings").hidden = !warnings.length;
   byId("warnings").querySelector("small").textContent = warnings.join("\n");
@@ -215,6 +283,8 @@ byId("inspect").closest("details").ontoggle = () => inspect();
 byId("studio").onclick = () => {
   const panel = byId("panel");
   panel.hidden = !panel.hidden;
+  if (panel.hidden) cancelPreview();
+  else syncChoices();
   byId("studio").setAttribute("aria-expanded", String(!panel.hidden));
   inspect();
 };

@@ -16,6 +16,7 @@ pub struct Config {
     pub paused: bool,
     pub locked: bool,
     pub local_gaze: bool,
+    pub cursor_units: crate::tracking::Units,
     pub font: Option<PathBuf>,
 }
 impl Config {

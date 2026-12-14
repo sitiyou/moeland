@@ -24,17 +24,57 @@ delegate_noop!(App: ignore Sources);
 delegate_noop!(App: ignore Source);
 delegate_noop!(App: ignore Manager);
 
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Units {
+    #[default]
+    Auto,
+    Pixels,
+    Logical,
+}
+
+impl Units {
+    // Match only unambiguous, near-simultaneous samples. Both streams
+    // can be coalesced, or delivered in different compositor frames.
+    fn observe(&mut self, raw: [f32; 2], local: [f32; 2], scale: f32) {
+        if *self != Self::Auto || scale == 1. || local.iter().any(|&v| v < 0.) {
+            return;
+        }
+        let error = |factor: f32| {
+            (0..2)
+                .map(|i| (raw[i] - local[i] * factor).abs())
+                .fold(0., f32::max)
+        };
+        let (px, logical) = (error(scale), error(1.));
+        if logical <= 2. && px >= 8. {
+            *self = Self::Logical;
+        } else if px <= 2. && logical >= 8. {
+            *self = Self::Pixels;
+        }
+    }
+
+    fn convert(self, raw: [f32; 2], scale: f32) -> [f32; 2] {
+        match self {
+            Self::Logical => raw,
+            // Until the first match use the protocol's transformed pixels.
+            Self::Auto | Self::Pixels => raw.map(|v| v / scale),
+        }
+    }
+}
+
 pub struct OutputCursor {
     manager: Manager,
     source: Source,
     session: Option<Session>,
-    pixels: Option<[i32; 2]>,
+    raw: Option<[f32; 2]>,
+    units: Units,
 }
 
 impl OutputCursor {
     pub fn bind(
         globals: &GlobalList,
         output: &WlOutput,
+        units: Units,
         qh: &QueueHandle<App>,
     ) -> Result<Option<Self>> {
         let managers: Result<(Manager, Sources), BindError> =
@@ -59,7 +99,8 @@ impl OutputCursor {
             manager,
             source,
             session: None,
-            pixels: None,
+            raw: None,
+            units,
         }))
     }
 
@@ -74,19 +115,32 @@ impl OutputCursor {
         if let Some(session) = self.session.take() {
             session.destroy();
         }
-        self.pixels = None;
+        self.raw = None;
     }
 
-    pub fn position(&self, scale: f32) -> Option<[f32; 2]> {
-        // The protocol reports the hotspot in transformed output pixels.
-        // Rotation is already applied. The layer uses logical coordinates.
-        self.pixels.map(|pos| pos.map(|v| v as f32 / scale))
+    pub fn position(&mut self, scale: f32, local: Option<[f32; 2]>) -> Option<[f32; 2]> {
+        let raw = self.raw?;
+        if let Some(point) = local
+            && point.iter().all(|&v| v >= 0.)
+        {
+            self.units.observe(raw, point, scale);
+            return Some(point);
+        }
+        Some(self.units.convert(raw, scale))
+    }
+
+    pub fn units(&self) -> &'static str {
+        match self.units {
+            Units::Logical => "logical",
+            Units::Pixels => "pixels",
+            Units::Auto => "auto",
+        }
     }
 
     pub fn status(&self) -> &'static str {
         if self.session.is_none() {
             "inactive"
-        } else if self.pixels.is_some() {
+        } else if self.raw.is_some() {
             "output"
         } else {
             "waiting"
@@ -110,9 +164,32 @@ impl Dispatch<Session, ()> for App {
             return;
         }
         match event {
-            Event::Position { x, y } => cursor.pixels = Some([x, y]),
-            Event::Leave => cursor.pixels = None,
+            Event::Position { x, y } => cursor.raw = Some([x as f32, y as f32]),
+            Event::Leave => cursor.raw = None,
             _ => (),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_both_output_coordinate_systems_without_guessing_from_stale_events() {
+        for scale in [1.25, 1.5, 2.] {
+            for unit in [Units::Logical, Units::Pixels] {
+                let mut detected = Units::Auto;
+                let point = [816., 320.];
+                let raw = point.map(|v| if unit == Units::Logical { v } else { v * scale });
+                detected.observe(raw, [-1., -1.], scale);
+                detected.observe(raw, [300., 200.], scale);
+                detected.observe([1., 1.], [1., 1.], scale);
+                assert_eq!(detected, Units::Auto);
+                detected.observe(raw, [816.2, 320.], scale);
+                assert_eq!(detected, unit);
+                assert_eq!(detected.convert(raw, scale), point);
+            }
         }
     }
 }

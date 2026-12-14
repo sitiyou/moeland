@@ -1,175 +1,376 @@
-//! One panel with drill-down navigation so opening the library never widens the surface.
-use super::menu::{BERRY, INK, button_hovered};
-use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Ui, pos2, vec2};
+//! A persistent performance picker. The list only lays out visible rows.
+use super::menu::{Action, BERRY, INK, bunny, button_hovered, icon};
+use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Ui, vec2};
+use std::time::{Duration, Instant};
+
+const ROWS: usize = 6;
+const BLUSH: Color32 = Color32::from_rgb(255, 228, 235);
+const FAINT: Color32 = Color32::from_rgb(255, 240, 242);
+const MUTED: Color32 = Color32::from_rgb(130, 91, 109);
+const DELAY: Duration = Duration::from_millis(180);
 
 #[derive(Default)]
 pub struct Catalog {
     groups: Vec<Group>,
-    group: Option<usize>,
-    page: usize,
+    active: usize,
     pending: Option<Vec<String>>,
+    selected: Vec<String>,
+    hover: Option<(usize, Instant)>,
+    blocked: Option<usize>,
     pub repaint: bool,
+    error: Option<String>,
 }
 struct Group {
     title: String,
+    kind: Option<&'static str>,
     entries: Vec<(String, Vec<String>)>,
+    row: usize,
 }
-const PAGE: usize = 5;
+impl Group {
+    fn columns(&self) -> usize {
+        if self.kind.is_some() { 2 } else { 1 }
+    }
+    fn max_row(&self) -> usize {
+        self.entries
+            .len()
+            .div_ceil(self.columns())
+            .saturating_sub(ROWS)
+    }
+}
+
 impl Catalog {
     pub fn is_empty(&self) -> bool {
         self.groups.is_empty()
     }
-    pub fn add(&mut self, title: &str, entries: Vec<(String, Vec<String>)>) {
+
+    pub fn add(
+        &mut self,
+        title: &str,
+        kind: Option<&'static str>,
+        entries: Vec<(String, Vec<String>)>,
+    ) {
         if !entries.is_empty() {
             self.groups.push(Group {
                 title: title.to_owned(),
+                kind,
                 entries,
+                row: 0,
             });
         }
     }
+
+    pub fn reopen(&mut self, mut next: Self) {
+        for group in &mut next.groups {
+            if let Some(old) = self.groups.iter().find(|g| g.title == group.title) {
+                group.row = old.row.min(group.max_row());
+            }
+        }
+        if let Some(old) = self.groups.get(self.active)
+            && old.kind.is_some()
+            && let Some(index) = next.groups.iter().position(|g| g.title == old.title)
+        {
+            next.active = index;
+        }
+        *self = next;
+    }
+
     pub fn take(&mut self) -> Option<Vec<String>> {
         self.pending.take()
     }
+
     pub fn home(&mut self) {
-        self.group = None;
-        self.page = 0;
+        self.hover = None;
+        self.blocked = None;
+        self.error = None;
     }
+
+    pub(crate) fn sync(&mut self, selected: &[&str]) {
+        if !self
+            .selected
+            .iter()
+            .map(String::as_str)
+            .eq(selected.iter().copied())
+        {
+            self.selected = selected.iter().map(|id| id.to_string()).collect();
+        }
+    }
+
+    pub fn report_error(&mut self, message: String) {
+        self.blocked = self.hover.take().map(|(idx, _)| idx).or(self.blocked);
+        self.error = Some(message);
+    }
+
+    pub fn preview_delay(&self) -> Option<Duration> {
+        let (_, since) = self.hover?;
+        Some(DELAY.saturating_sub(since.elapsed()))
+    }
+
+    pub fn preview_id(&self) -> Option<&str> {
+        let (i, since) = self.hover?;
+        if since.elapsed() < DELAY {
+            return None;
+        }
+        self.groups
+            .get(self.active)?
+            .entries
+            .get(i)?
+            .1
+            .get(1)
+            .map(String::as_str)
+    }
+
     pub fn scroll(&mut self, up: bool) -> bool {
-        let Some(i) = self.group else { return false };
-        let count = if i == usize::MAX {
-            self.groups.len()
-        } else {
-            self.groups[i].entries.len()
-        };
-        let pages = count.div_ceil(PAGE);
-        self.page = if up {
-            self.page.saturating_sub(1)
-        } else {
-            (self.page + 1).min(pages - 1)
-        };
-        true
-    }
-    pub(super) fn show(&mut self, ui: &Ui, min: Pos2) -> bool {
-        if self.groups.is_empty() {
+        if self.is_empty() {
             return false;
         }
-        let button = |id: usize, rect: Rect, text: &str, accent: bool| {
-            let p = ui.painter();
-            let r = ui.interact(
-                rect,
-                ui.id().with(("catalog", self.group, self.page, id)),
-                Sense::click(),
-            );
-            if button_hovered(ui, rect) || accent {
-                p.rect_filled(rect, 10, Color32::from_rgb(255, 228, 235));
-            }
-            let mut label = text.to_owned();
-            let font = FontId::proportional(14.);
-            while p.layout_no_wrap(label.clone(), font.clone(), INK).size().x > rect.width() - 8.
+        if let Some(g) = self.groups.get_mut(self.active) {
+            let amount = if g.kind.is_some() { 1 } else { 3 };
+            g.row = if up {
+                g.row.saturating_sub(amount)
+            } else {
+                (g.row + amount).min(g.max_row())
+            };
+        }
+        self.home();
+        true
+    }
+
+    pub(super) fn show(&mut self, ui: &Ui, min: Pos2, zoom: f32, paused: bool) -> Option<Action> {
+        let p = ui.painter();
+        let rect = |x, y, w, h| Rect::from_min_size(min + vec2(x, y), vec2(w, h));
+        let text = |r: Rect, s: &str, size: f32, color: Color32| {
+            let font = FontId::proportional(size);
+            let mut label = s.to_owned();
+            while p
+                .layout_no_wrap(label.clone(), font.clone(), color)
+                .size()
+                .x
+                > r.width() - 6.
                 && label.chars().count() > 2
             {
                 label = label.trim_end_matches('…').to_owned();
                 label.pop();
                 label.push('…');
             }
-            p.text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                label,
-                font,
-                if accent { BERRY } else { INK },
+            p.text(r.center(), Align2::CENTER_CENTER, label, font, color);
+        };
+        let button = |id: usize, r: Rect, label: &str, selected: bool| {
+            let response =
+                ui.interact(r, ui.id().with(("picker", self.active, id)), Sense::click());
+            let hot = button_hovered(ui, r);
+            p.rect_filled(
+                r,
+                9,
+                if selected {
+                    BERRY
+                } else if hot {
+                    BLUSH
+                } else {
+                    FAINT
+                },
             );
-            r.clicked()
+            text(r, label, 14., if selected { Color32::WHITE } else { INK });
+            (response.clicked(), hot)
         };
-        let Some(i) = self.group else {
-            if button(
-                0,
-                Rect::from_min_size(min + vec2(138., 12.), vec2(65., 28.)),
-                "更多 ›",
-                true,
-            ) {
-                self.group = Some(usize::MAX);
-                self.repaint = true;
-            }
-            return false;
-        };
-        let root = i == usize::MAX;
-        let title = if root {
-            "模型与演出"
-        } else {
-            &self.groups[i].title
-        };
-        let back = button(
-            0,
-            Rect::from_min_size(min + vec2(9., 10.), vec2(55., 29.)),
-            "‹ 返回",
-            true,
-        );
-        ui.painter().text(
-            min + vec2(133., 25.),
-            Align2::CENTER_CENTER,
-            title,
-            FontId::proportional(16.),
+        bunny(p, min + vec2(28., 26.));
+        p.text(
+            min + vec2(48., 23.),
+            Align2::LEFT_CENTER,
+            "moeland",
+            FontId::proportional(18.),
             INK,
         );
-        let n = if root {
-            self.groups.len()
-        } else {
-            self.groups[i].entries.len()
-        };
-        let total = n.div_ceil(PAGE);
-        let mut selection = None;
-        for (row, idx) in (self.page * PAGE..n).take(PAGE).enumerate() {
-            let label = if root {
-                &self.groups[idx].title
+        let close = rect(245., 8., 32., 30.);
+        if button_hovered(ui, close) {
+            p.rect_filled(close, 12, BLUSH);
+        }
+        icon(p, close.center(), Action::Close, paused);
+        if ui
+            .interact(close, ui.id().with("close"), Sense::click())
+            .clicked()
+        {
+            return Some(Action::Close);
+        }
+        let tabs = self.groups.iter().take_while(|g| g.kind.is_some()).count();
+        let width = 266. / (tabs + 1) as f32;
+        let mut switch = None;
+        for i in 0..=tabs {
+            let is_more = i == tabs;
+            let label = if is_more {
+                "更多"
             } else {
-                &self.groups[i].entries[idx].0
+                &self.groups[i].title
             };
-            let rect = Rect::from_min_size(min + vec2(9., 50. + row as f32 * 36.), vec2(194., 34.));
-            if root {
-                ui.painter().text(
-                    rect.right_center() - vec2(16., 0.),
-                    Align2::CENTER_CENTER,
-                    "›",
-                    FontId::proportional(17.),
-                    BERRY,
+            let r = rect(13. + width * i as f32, 47., width - 4., 30.);
+            if button(i, r, label, i == self.active.min(tabs)).0 {
+                switch = Some(if is_more { usize::MAX } else { i });
+            }
+        }
+        let mut hover = None;
+        if let Some(group) = self.groups.get(self.active) {
+            let n = group.entries.len();
+            let cols = group.columns();
+            let max_row = group.max_row();
+            let mut row = group.row;
+            let kind = group.kind;
+            let first = row * cols;
+            let last = n.min(first + ROWS * cols);
+            text(
+                rect(147., 10., 92., 26.),
+                &format!("{}–{} / {}", first + 1, last, n),
+                12.,
+                MUTED,
+            );
+            if max_row > 0 {
+                let track = rect(265., 118., 20., 214.);
+                let response =
+                    ui.interact(track, ui.id().with("scrollbar"), Sense::click_and_drag());
+                button_hovered(ui, track);
+                let height = (track.height() * ROWS as f32 / (max_row + ROWS) as f32).max(18.);
+                let span = track.height() - height;
+                if (response.is_pointer_button_down_on() || response.clicked())
+                    && let Some(at) = response.interact_pointer_pos()
+                {
+                    row = (((at.y - track.top() - height / 2.) / span).clamp(0., 1.)
+                        * max_row as f32)
+                        .round() as usize;
+                }
+                p.rect_filled(rect(273., 118., 4., 214.), 2, BLUSH);
+                p.rect_filled(
+                    rect(272., 118. + span * row as f32 / max_row as f32, 6., height),
+                    3,
+                    Color32::from_rgb(222, 122, 154),
                 );
             }
-            if button(row + 1, rect, label, label.starts_with("✓ ")) {
-                selection = Some(idx);
+            let cell = 254. / cols as f32;
+            for (slot, (label, cmd)) in group.entries[first..last].iter().enumerate() {
+                let idx = first + slot;
+                let r = rect(
+                    13. + (slot % cols) as f32 * cell,
+                    118. + (slot / cols) as f32 * 36.,
+                    cell - 5.,
+                    32.,
+                );
+                let active =
+                    kind.is_some() && cmd.get(1).is_some_and(|id| self.selected.contains(id));
+                let (clicked, hot) = button(100 + idx, r, label, active || label.starts_with("✓ "));
+                if hot {
+                    hover = Some(idx);
+                }
+                if clicked {
+                    self.pending = Some(cmd.clone());
+                    self.blocked = Some(idx);
+                    self.error = None;
+                }
             }
-        }
-        let nav = |x| Rect::from_min_size(min + vec2(x, 235.), vec2(56., 30.));
-        let prev = total > 1 && button(6, nav(10.), "‹", true);
-        let next = total > 1 && button(7, nav(146.), "›", true);
-        ui.painter().text(
-            pos2(min.x + 106., min.y + 250.),
-            Align2::CENTER_CENTER,
-            if total > 1 {
-                format!("{} / {total}", self.page + 1)
+            let help = if let Some(idx) = hover {
+                let label = &group.entries[idx].0;
+                if kind.is_some() && self.blocked != Some(idx) {
+                    format!("预览 · {label}")
+                } else {
+                    label.clone()
+                }
+            } else if kind.is_some() {
+                "悬停预览 · 点击应用".to_owned()
             } else {
-                format!("共 {n} 项")
-            },
-            FontId::proportional(13.),
-            BERRY,
-        );
-        if back {
-            self.group = if root { None } else { Some(usize::MAX) };
-            self.page = 0;
-        } else if let Some(idx) = selection {
-            if root {
-                self.group = Some(idx);
-                self.page = 0;
-            } else {
-                self.pending = Some(self.groups[i].entries[idx].1.clone());
-                self.home();
+                group.title.clone()
+            };
+            text(
+                rect(9., 82., 183., 32.),
+                self.error.as_deref().unwrap_or(&help),
+                13.,
+                MUTED,
+            );
+            if let Some(kind) = kind {
+                if button(20, rect(194., 83., 80., 28.), "恢复默认", false).0 {
+                    self.pending = Some(vec!["stop".into(), kind.into()]);
+                    self.error = None;
+                }
+            } else if button(20, rect(194., 83., 80., 28.), "返回", false).0 {
+                switch = Some(usize::MAX);
             }
-        } else if next || prev {
-            self.page = (self.page + if next { 1 } else { total - 1 }) % total;
+            if kind.is_none() {
+                hover = None;
+            }
+            if row != group.row {
+                self.groups[self.active].row = row;
+                self.repaint = true;
+                hover = None;
+            }
         } else {
-            return true;
+            text(rect(13., 82., 260., 30.), "模型与桌面", 13., MUTED);
+            for (i, group) in self.groups.iter().enumerate().skip(tabs) {
+                if button(
+                    40 + i,
+                    rect(13., 118. + (i - tabs) as f32 * 36., 262., 32.),
+                    &group.title,
+                    false,
+                )
+                .0
+                {
+                    switch = Some(i);
+                }
+            }
+            if button(55, rect(13., 298., 262., 32.), "退出 moeland", false).0 {
+                return Some(Action::Quit);
+            }
         }
-        self.repaint = true;
-        true
+        if self.blocked != hover {
+            self.blocked = None;
+        }
+        if hover == self.blocked {
+            hover = None;
+        }
+        if self.hover.map(|v| v.0) != hover {
+            self.hover = hover.map(|idx| (idx, Instant::now()));
+        }
+        p.line_segment(
+            [min + vec2(15., 342.), min + vec2(273., 342.)],
+            egui::Stroke::new(1., BLUSH),
+        );
+        let mut action = None;
+        for (index, (x, w, item)) in [
+            (13., 38., Action::ZoomOut),
+            (55., 74., Action::Reset),
+            (133., 38., Action::ZoomIn),
+            (178., 97., Action::Playback),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let r = rect(x, 350., w, 32.);
+            let label = match item {
+                Action::Reset => format!("{:.0}%", zoom * 100.),
+                Action::Playback => {
+                    if paused {
+                        "继续".into()
+                    } else {
+                        "暂停".into()
+                    }
+                }
+                _ => String::new(),
+            };
+            if button(60 + index, r, &label, false).0 {
+                action = Some(item);
+            }
+            if item != Action::Reset {
+                icon(
+                    p,
+                    if item == Action::Playback {
+                        r.left_center() + vec2(17., 0.)
+                    } else {
+                        r.center()
+                    },
+                    item,
+                    paused,
+                );
+            }
+        }
+        if let Some(i) = switch {
+            self.active = i;
+            self.home();
+            self.repaint = true;
+        }
+        action
     }
 }

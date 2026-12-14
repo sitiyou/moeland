@@ -108,7 +108,8 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
     desktop.output = Some(name.clone());
     app.active = id;
     if !desktop.config.local_gaze {
-        app.tracking = tracking::OutputCursor::bind(&globals, output, &qh)?;
+        app.tracking =
+            tracking::OutputCursor::bind(&globals, output, desktop.config.cursor_units, &qh)?;
     }
     let subcompositor: wl_subcompositor::WlSubcompositor = globals
         .bind(&qh, 1..=1, ())
@@ -217,7 +218,9 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
 
     let mut last_submit: Option<Instant> = None;
 
-    let mut last_camera = None;
+    let mut last_damage = Instant::now();
+    let mut last_camera: Option<moeland_scene::Camera> = None;
+    let mut mask_current = false;
     let mut last_region = None;
     let mut model_region: Vec<[i32; 4]> = Vec::new();
     let mut previous = None;
@@ -231,35 +234,53 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         }
         let zoom = app.controls.zoom();
         app.placement.resize(work, zoom);
-        let camera = app.placement.camera(zoom);
-        app.dirty |= last_camera != Some(camera);
-        if app.controls.is_open() {
-            app.controls.constrain_menu(app.origin(), work);
+        let frame = app.placement.frame(zoom, app.controls.is_open());
+        if let Some(panel) = frame.panel {
+            app.controls.position_menu(panel);
         }
+        let camera = frame.camera;
+        app.dirty |= last_camera != Some(camera);
         let desired = Viewport {
-            logical: app.placement.size(),
+            logical: frame.size,
             scale: app.scale,
         };
         if viewer.viewport() != desired {
             let old = viewer.viewport().logical;
             viewer.resize(desired)?;
-            // Keep the pointer on the same silhouette until the resized
-            // asynchronous alpha mask arrives, including on consecutive ticks.
-            for rect in &mut model_region {
-                for i in 0..2 {
-                    let ratio = desired.logical[i] as f32 / old[i] as f32;
-                    rect[i] = (rect[i] as f32 * ratio).round() as i32;
-                    rect[i + 2] = (rect[i + 2] as f32 * ratio).ceil() as i32;
+            mask_current = false;
+            // Opening the panel changes the buffer but not the portrait.
+            // Map the previous silhouette through both cameras until readback.
+            if let Some(before) = last_camera {
+                for rect in &mut model_region {
+                    for i in 0..2 {
+                        let from = old[i] as f32;
+                        let to = desired.logical[i] as f32;
+                        let ratio = to * camera.extent[i] / (from * before.extent[i]);
+                        let offset =
+                            to * (0.5 + camera.offset[i]) - from * (0.5 + before.offset[i]) * ratio;
+                        rect[i] = (rect[i] as f32 * ratio + offset).round() as i32;
+                        rect[i + 2] = (rect[i + 2] as f32 * ratio).ceil() as i32;
+                    }
                 }
             }
             app.dirty = true;
         }
         app.update_tracking(desktop.hidden, &qh);
-        let pose = viewer.scene_mut().pose_mut();
-        if let Some([x, y]) = app.gaze.take() {
-            pose.look_at(x, y)?;
+        let scene = viewer.scene_mut();
+        let preview = app.controls.catalog.preview_id();
+        match scene.preview(preview) {
+            Ok(changed) => app.dirty |= changed,
+            Err(error) => {
+                eprintln!("preview: {error:#}");
+                app.controls.catalog.report_error(error.to_string());
+                scene.preview(None)?;
+                app.dirty = true;
+            }
         }
-        if desktop.hidden || pose.paused() {
+        if let Some([x, y]) = app.gaze.take() {
+            scene.pose_mut().look_at(x, y)?;
+        }
+        if desktop.hidden || (scene.pose().paused() && !scene.preview_needs_tick()) {
             previous = None;
             last_submit = None;
             app.tick = false;
@@ -267,7 +288,9 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         if app.tick {
             let now = Instant::now();
             if let Some(last) = previous.replace(now) {
-                app.dirty |= pose.advance(now.duration_since(last).as_secs_f64())?;
+                let dt = now.duration_since(last).as_secs_f64();
+                app.dirty |= scene.pose_mut().advance(dt)?;
+                app.dirty |= scene.advance_preview(dt)?;
             }
             app.tick = false;
         }
@@ -276,7 +299,7 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
             desktop.catalog(&mut app, viewer.scene().pose());
             app.open_catalog = false;
         }
-        let position = app.origin();
+        let position = frame.origin;
         let crop = Crop::new(position, work, desired)?;
         if last_crop
             .as_ref()
@@ -316,6 +339,7 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
                 return Err(error);
             }
             commit_input = true;
+            last_damage = Instant::now();
             last_camera = Some(camera);
             desktop.recovering = false;
             desktop
@@ -335,9 +359,19 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
             }
             app.dirty = false;
             if let Some(command) = app.controls.catalog.take() {
-                app.controls.close();
-                if let Err(error) = desktop.request(server, &mut app, &mut viewer, command) {
+                let keep_open = matches!(command[0].as_str(), "play" | "stop");
+                let result = match command[0].as_str() {
+                    "play" => viewer.scene_mut().choose(&command[1]),
+                    "stop" => viewer.scene_mut().clear_choice(&command[1]),
+                    _ => desktop
+                        .request(server, &mut app, &mut viewer, command)
+                        .map(|_| ()),
+                };
+                if let Err(error) = result {
                     eprintln!("menu: {error:#}");
+                    app.controls.catalog.report_error(error.to_string());
+                } else if !keep_open {
+                    app.controls.close();
                 }
                 app.dirty = true;
             }
@@ -345,8 +379,9 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         }
         if let Some(mask) = viewer.poll_mask()? {
             model_region = mask;
+            mask_current = true;
         }
-        if !desktop.hidden && !app.controls.is_open() {
+        if mask_current && !desktop.hidden && !app.controls.is_open() && frame.panel.is_none() {
             app.placement.keep_reachable(&model_region);
         }
         let inactive = desktop.locked || desktop.hidden;
@@ -386,7 +421,10 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
             commit_input = true;
         }
         // One callback at a time. Idle gaps between blinks need time but no GPU work.
-        if (!desktop.hidden && viewer.scene().pose().needs_tick()) || viewer.mask_pending() {
+        if (!desktop.hidden
+            && (viewer.scene().pose().needs_tick() || viewer.scene().preview_needs_tick()))
+            || viewer.mask_pending()
+        {
             if !app.pending {
                 previous.get_or_insert_with(Instant::now);
                 input.frame(&qh, ());
@@ -397,11 +435,32 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
             previous = None;
         }
 
+        // Some compositors only sample cursor metadata on output commits.
+        // When animation sleeps, damage one logical pixel on the transparent
+        // parent. This needs neither a model redraw nor a new buffer.
+        let pose = viewer.scene().pose();
+        let refresh = !desktop.hidden
+            && !pose.paused()
+            && !app.controls.is_open()
+            && app.tracking.is_some()
+            && app.pointer.is_some()
+            && pose.tracks_cursor();
+        let interval = std::time::Duration::from_millis(100);
+        if refresh && last_damage.elapsed() >= interval {
+            input.damage(0, 0, 1, 1);
+            commit_input = true;
+            last_damage = Instant::now();
+        }
         if commit_input {
             input.commit();
         }
         // Menu layout and a new alpha mask can change placement after drawing.
-        if app.dirty || app.origin() != position || app.controls.zoom() != zoom {
+        if app.dirty
+            || app.origin() != position
+            || app.controls.zoom() != zoom
+            || frame.panel.is_some() != app.controls.is_open()
+            || app.controls.catalog.preview_id() != viewer.scene().preview_id()
+        {
             continue;
         }
         conn.flush()?;
@@ -410,7 +469,21 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
                 PollFd::from_borrowed_fd(guard.connection_fd(), PollFlags::IN),
                 PollFd::new(&server.listener, PollFlags::IN),
             ];
-            match poll(&mut events, None) {
+            let timeout = refresh
+                .then(|| interval.saturating_sub(last_damage.elapsed()))
+                .into_iter()
+                .chain(
+                    app.controls
+                        .catalog
+                        .preview_delay()
+                        .filter(|_| viewer.scene().preview_id().is_none()),
+                )
+                .min()
+                .map(|wait| rustix::event::Timespec {
+                    tv_sec: 0,
+                    tv_nsec: wait.as_nanos() as _,
+                });
+            match poll(&mut events, timeout.as_ref()) {
                 Err(rustix::io::Errno::INTR) => continue,
                 result => {
                     result?;
@@ -497,7 +570,8 @@ impl App {
         cursor.start(&pointer.device, qh);
         if !self.controls.is_open()
             && !self.placement.dragging()
-            && let Some(point) = cursor.position(self.scale)
+            && let Some(point) =
+                cursor.position(self.scale, pointer.focused().then_some(self.position))
         {
             self.gaze = Some(gaze(
                 point,
@@ -514,14 +588,10 @@ impl App {
         self.dirty |= self.controls.pointer_gone();
     }
 
-    // The menu shares the model surface. Make space only while it is open,
-    // without changing the position the user chose or the zoom anchor.
     fn origin(&self) -> [i32; 2] {
-        if self.controls.is_open() {
-            self.placement.showing(Controls::DESKTOP_MENU_SIZE)
-        } else {
-            self.placement.viewport_origin()
-        }
+        self.placement
+            .frame(self.controls.zoom(), self.controls.is_open())
+            .origin
     }
 }
 

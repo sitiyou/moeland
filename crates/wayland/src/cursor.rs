@@ -51,6 +51,10 @@ impl Pointer {
         self.current = None;
     }
 
+    pub fn focused(&self) -> bool {
+        self.enter_serial.is_some()
+    }
+
     pub fn leave(&mut self) {
         self.enter_serial = None;
     }

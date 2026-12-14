@@ -6,7 +6,7 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use ayagami::core::{Model, Part};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 #[derive(Serialize, Clone, Debug)]
 pub struct Command {
@@ -51,10 +51,12 @@ struct Member {
     #[serde(default)]
     link: Vec<String>,
 }
+#[derive(Clone)]
 struct Slot {
     index: usize,
     links: Vec<usize>,
 }
+#[derive(Clone)]
 struct Exclusive {
     members: Vec<Slot>,
     selected: usize,
@@ -62,24 +64,27 @@ struct Exclusive {
     age: f32,
     fade: f32,
 }
+#[derive(Clone)]
 struct Channel {
     index: usize,
-    track: std::sync::Arc<Track>,
+    track: Arc<Track>,
     blend: Blend,
     fade_in: f32,
     fade_out: f32,
 }
+#[derive(Clone)]
 enum Content {
     Motion(Vec<Channel>),
     Expression(Vec<(usize, Blend, f32)>),
     Outfit(usize, usize),
 }
+#[derive(Clone)]
 struct Clip {
     content: Content,
     fade_in: f32,
     fade_out: f32,
 }
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Layer {
     selected: Option<usize>,
     age: f64,
@@ -185,11 +190,11 @@ impl Layer {
         }
     }
 }
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct Playback {
-    pub commands: Vec<Command>,
+    pub commands: Arc<Vec<Command>>,
     pub warnings: Vec<String>,
-    clips: Vec<Clip>,
+    clips: Arc<Vec<Clip>>,
     motion: Layer,
     expression: Layer,
     outfit: Option<(usize, usize)>,
@@ -271,7 +276,7 @@ impl Playback {
                     if targets.is_empty() {
                         out.warnings.push(format!("{file}: unbound curve {}", c.id));
                     }
-                    let track = std::sync::Arc::new(c.segments);
+                    let track = Arc::new(c.segments);
                     for index in targets {
                         channels.push(Channel {
                             index,
@@ -383,8 +388,8 @@ impl Playback {
         Ok(out)
     }
     fn push(&mut self, cmd: Command, clip: Clip) {
-        self.commands.push(cmd);
-        self.clips.push(clip)
+        Arc::make_mut(&mut self.commands).push(cmd);
+        Arc::make_mut(&mut self.clips).push(clip)
     }
     pub fn selected(&self) -> Vec<&str> {
         let mut current = Vec::new();
@@ -419,6 +424,43 @@ impl Playback {
         self.dirty = true;
         Ok(())
     }
+    // Commit just the chosen layer. Keep its preview progress when possible,
+    // without replacing the live clock, other layers or user overrides.
+    pub fn choose(&mut self, id: &str, preview: Option<&Self>, paused: bool) -> Result<()> {
+        self.play(id, 1)?;
+        if let Some(i) = self
+            .expression
+            .selected
+            .filter(|&i| self.commands[i].id == id)
+        {
+            if let Some(p) = preview {
+                self.expression.clone_from(&p.expression);
+            }
+            if paused {
+                self.expression.age = self.clips[i].fade_in.max(self.expression.release) as f64;
+            }
+        } else if let Some(i) = self.motion.selected.filter(|&i| self.commands[i].id == id) {
+            if let Some(p) = preview.filter(|p| p.motion.selected == Some(i)) {
+                self.motion.clone_from(&p.motion);
+            } else if paused {
+                self.motion.age = self.commands[i].duration.unwrap() as f64 * 0.5;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn clear_choice(&mut self, kind: &str, paused: bool) -> Result<()> {
+        self.stop(kind)?;
+        if paused {
+            match kind {
+                "motion" => self.motion.release = 0.,
+                "expression" => self.expression.release = 0.,
+                _ => (),
+            }
+        }
+        Ok(())
+    }
+
     pub fn stop(&mut self, kind: &str) -> Result<()> {
         match kind {
             "motion" => self.motion.start(None, u32::MAX, &self.clips)?,
@@ -534,6 +576,43 @@ mod tests {
         p.stop("expression").unwrap();
         assert_eq!(sample(&mut p, 0.2), [1., 3.]);
     }
+    #[test]
+    fn preview_keeps_its_fade_progress_and_paused_choices_take_effect() {
+        let mut live = Playback {
+            expression: Layer::init(1),
+            ..Default::default()
+        };
+        live.push(
+            Command {
+                id: "smile".into(),
+                label: "Smile".into(),
+                kind: "expression",
+                duration: None,
+                looping: false,
+            },
+            Clip {
+                content: Content::Expression(vec![(0, Blend::Add, 2.)]),
+                fade_in: 0.2,
+                fade_out: 0.2,
+            },
+        );
+        let mut trial = live.clone();
+        trial.play("smile", 1).unwrap();
+        trial.express(&mut [0.], 0.1);
+        assert!(live.selected().is_empty());
+        let sample = |p: &mut Playback| {
+            let mut v = [0.];
+            p.express(&mut v, 0.);
+            v[0]
+        };
+        live.choose("smile", Some(&trial), false).unwrap();
+        assert_eq!(sample(&mut live), 1.);
+        live.clear_choice("expression", true).unwrap();
+        assert_eq!(sample(&mut live), 0.);
+        live.choose("smile", None, true).unwrap();
+        assert_eq!(sample(&mut live), 2.);
+    }
+
     #[test]
     fn exclusive_parts_and_links() {
         let mut p = Playback::default();

@@ -124,6 +124,22 @@ def check(binary, manifest, scale):
     baseline = screen()
     app = subprocess.Popen([binary, manifest])
 
+    def status_now():
+        return json.loads(
+            subprocess.check_output([binary.parent / "moelandctl", "status"])
+        )
+
+    def menu_click(x, y):
+        left, top, width, height = status_now()["menu"]
+        assert 0 <= x < width and 0 <= y < height
+        cursor(left + x, top + y)
+        click(1)
+
+    def enlarge():
+        menu_click(152, 366)
+        menu_click(261, 23)
+        assert status_now()["menu"] is None
+
     def bounds():
         image = ImageChops.difference(screen(), baseline).convert("L")
         return image.point(lambda p: 255 if p > 40 else 0).getbbox()
@@ -144,10 +160,12 @@ def check(binary, manifest, scale):
         x, y = w - 210, h - 360
         cursor(x, y)
         click(3)
-        with_menu = bounds()
-        assert with_menu[2] >= baseline.width - 4, with_menu
-        cursor(x + 50, y + 70)
-        click(1)
+        opened = status_now()
+        assert opened["canvas_origin"] == [w - 420, h - 600]
+        assert opened["menu"][0] + opened["menu"][2] <= w - 420
+        if scale != 1:
+            assert opened["cursor_units"] == "pixels", opened
+        enlarge()
         larger = bounds()
         assert larger[1] < before[1], (before, larger)
         cursor(x, y)
@@ -182,8 +200,7 @@ def check(binary, manifest, scale):
         click(3)
         cursor(x, y)
         click(3)
-        cursor(x + 50, y + 70)
-        click(1)
+        enlarge()
         status = json.loads(
             subprocess.check_output([binary.parent / "moelandctl", "status"])
         )

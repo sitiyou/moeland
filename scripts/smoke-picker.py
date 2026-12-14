@@ -1,0 +1,130 @@
+"""Private 1280x900 Sway. Use a portrait with expressions, >12 motions and 4 outfits."""
+
+import argparse
+import io
+import json
+import subprocess
+import time
+from pathlib import Path
+
+from PIL import Image, ImageChops
+
+
+def portrait():
+    data = subprocess.check_output(["grim", "-g", "860,300 420x600", "-"])
+    return Image.open(io.BytesIO(data)).convert("RGB")
+
+
+def input_at(x, y, button=None):
+    def seat(command):
+        subprocess.run(
+            ["swaymsg", "seat seat0 cursor " + command],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+
+    seat(f"set {x} {y}")
+    if button:
+        time.sleep(0.06)
+        seat(f"press button{button}")
+        if button < 4:
+            seat(f"release button{button}")
+    time.sleep(0.32)
+
+
+def check(binary, manifest):
+    def ctl(*args):
+        return json.loads(
+            subprocess.check_output([binary.with_name("moelandctl"), *args])
+        )
+
+    baseline = portrait()
+    app = subprocess.Popen([binary, manifest])
+    try:
+        for _ in range(100):
+            assert app.poll() is None
+            time.sleep(0.1)
+            if ImageChops.difference(portrait(), baseline).getbbox():
+                break
+        ctl("pause")
+        commands = ctl("commands")
+
+        def ids(kind):
+            return [c["id"] for c in commands if c["kind"] == kind]
+
+        outfit = ids("outfit")[3]
+        expression = ids("expression")[0]
+        motions = ids("motion")
+        assert len(motions) > 12
+        input_at(1070, 540, 3)
+        start = ctl("status")
+        x, y, w, _ = start["menu"]
+        assert x + w <= 860 and start["canvas_origin"] == [860, 300]
+
+        def at(dx, dy, button=None):
+            input_at(x + dx, y + dy, button)
+            status = ctl("status")
+            assert status["canvas_origin"] == [860, 300]
+            return status
+
+        at(174, 62, 1)
+        original = portrait()
+        hover = at(193, 172)
+        assert hover["preview"] == outfit and hover["selected"] == start["selected"], (
+            hover
+        )
+        time.sleep(0.35)
+        assert ImageChops.difference(portrait(), original).getbbox()
+        restored = at(60, 25)
+        assert restored["preview"] is None and restored["elapsed"] == start["elapsed"]
+        assert ImageChops.difference(portrait(), original).getbbox() is None
+        applied = at(193, 172, 1)
+        assert (
+            applied["preview"] is None
+            and outfit in applied["selected"]
+            and applied["paused"]
+        )
+        assert ImageChops.difference(portrait(), original).getbbox()
+        at(225, 366, 1)
+        at(42, 62, 1)
+        selected = at(60, 134, 1)
+        assert not selected["paused"] and {expression, outfit} <= set(
+            selected["selected"]
+        )
+        at(106, 62, 1)
+        assert at(60, 134)["preview"] == motions[0]
+        scrolled = at(60, 134, 5)
+        assert scrolled["zoom"] == 1 and scrolled["preview"] == motions[2], scrolled
+        assert at(261, 23, 1)["menu"] is None
+        input_at(1070, 540, 3)
+        assert at(60, 134)["preview"] == motions[2]
+        assert at(60, 134, 1)["preview"] is None
+        at(275, 328, 1)
+        last_row = 134 + 5 * 36
+        assert (
+            at(193 if len(motions) % 2 == 0 else 60, last_row)["preview"] == motions[-1]
+        )
+        at(275, 120, 1)
+        assert at(60, 134)["preview"] == motions[0]
+        assert at(261, 23, 1)["menu"] is None
+        print("Paused hover, pixel restoration, selection, scroll and reopen verified")
+    finally:
+        if app.poll() is None:
+            app.terminate()
+        app.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument("--binary", type=Path, default=Path("target/debug/moeland"))
+    args = parser.parse_args()
+    outputs = json.loads(subprocess.check_output(["swaymsg", "-rt", "get_outputs"]))
+    if [o["name"] for o in outputs] != ["HEADLESS-1"] or outputs[0]["rect"] != {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 900,
+    }:
+        raise SystemExit("requires an isolated 1280x900 HEADLESS-1")
+    check(args.binary.resolve(), args.manifest.resolve())

@@ -5,7 +5,7 @@ use egui::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Action {
+pub(super) enum Action {
     ZoomIn,
     ZoomOut,
     Reset,
@@ -41,17 +41,10 @@ const fn menu_size(rows: usize) -> [i32; 2] {
 }
 
 impl Controls {
-    pub const DESKTOP_MENU_SIZE: [i32; 2] = menu_size(ITEMS.len());
+    pub const DESKTOP_MENU_SIZE: [i32; 2] = [288, 392];
 
-    /// Keep the panel in the part of the canvas visible on the desktop.
-    pub fn constrain_menu(&mut self, origin: [i32; 2], work: [u32; 2]) {
-        if let Some(pos) = &mut self.position {
-            for i in 0..2 {
-                let start = -origin[i] as f32;
-                let span = (work[i] as i32 - Self::DESKTOP_MENU_SIZE[i]).max(0);
-                pos[i] = pos[i].clamp(start, start + span as f32);
-            }
-        }
+    pub fn position_menu(&mut self, pos: [i32; 2]) {
+        self.position = Some(pos2(pos[0] as f32, pos[1] as f32));
     }
 
     pub fn font(&self, bytes: Vec<u8>, index: u32) {
@@ -162,10 +155,15 @@ impl Controls {
         let mut action = None;
         let mut bounds = None;
         let zoom = self.zoom();
+        let picker = desktop && !self.catalog.is_empty();
         let mut output = self.context.run_ui(input, |ui| {
             let Some(origin) = self.position else { return };
             let count = ITEMS.len() - usize::from(!desktop);
-            let [width, height] = menu_size(count);
+            let [width, height] = if picker {
+                Self::DESKTOP_MENU_SIZE
+            } else {
+                menu_size(count)
+            };
             let size = vec2(width as f32, height as f32);
             let min = origin.min(screen.max - size).max(Pos2::ZERO);
             let panel = Rect::from_min_size(min, size);
@@ -185,7 +183,8 @@ impl Controls {
             }) {
                 action = Some(Action::Close);
             }
-            if desktop && self.catalog.show(ui, min) {
+            if picker {
+                action = self.catalog.show(ui, min, zoom, *paused).or(action);
                 return;
             }
             bunny(painter, min + vec2(28., 29.));
@@ -196,46 +195,21 @@ impl Controls {
                 FontId::proportional(18.),
                 INK,
             );
-            if !desktop || self.catalog.is_empty() {
-                let badge = Rect::from_center_size(min + vec2(172., 26.), vec2(54., 24.));
-                painter.rect_filled(badge, 12, blush);
-                painter.text(
-                    badge.center(),
-                    Align2::CENTER_CENTER,
-                    format!("{:.0}%", zoom * 100.),
-                    FontId::proportional(13.),
-                    BERRY,
-                );
-            } else {
-                painter.text(
-                    min + vec2(89., 39.),
-                    Align2::CENTER_CENTER,
-                    format!("{:.0}%", zoom * 100.),
-                    FontId::proportional(10.),
-                    BERRY,
-                );
-            }
+            let badge = Rect::from_center_size(min + vec2(172., 26.), vec2(54., 24.));
+            painter.rect_filled(badge, 12, blush);
+            painter.text(
+                badge.center(),
+                Align2::CENTER_CENTER,
+                format!("{:.0}%", zoom * 100.),
+                FontId::proportional(13.),
+                BERRY,
+            );
             painter.line_segment(
                 [min + vec2(16., 48.), min + vec2(196., 48.)],
                 Stroke::new(1., blush),
             );
             for (index, &(label, item)) in ITEMS[..count].iter().enumerate() {
-                let label = if desktop && !self.catalog.is_empty() {
-                    match item {
-                        Action::ZoomIn => "放大",
-                        Action::ZoomOut => "缩小",
-                        Action::Reset => "适应画面",
-                        Action::Playback => {
-                            if *paused {
-                                "继续播放"
-                            } else {
-                                "暂停播放"
-                            }
-                        }
-                        Action::Close => "收起菜单",
-                        Action::Quit => "退出 moeland",
-                    }
-                } else if item == Action::Playback && *paused {
+                let label = if item == Action::Playback && *paused {
                     "Resume"
                 } else {
                     label
@@ -262,16 +236,20 @@ impl Controls {
         });
         if let Some(item) = action {
             match item {
-                Action::ZoomIn => self.scroll(true),
-                Action::ZoomOut => self.scroll(false),
+                Action::ZoomIn => self.set_steps(self.steps + 1),
+                Action::ZoomOut => self.set_steps(self.steps - 1),
                 Action::Reset => self.steps = 0,
                 Action::Playback => *paused = !*paused,
                 Action::Quit => self.quit = true,
                 Action::Close => {}
             }
-            self.position = None;
-            bounds = None;
-            output.shapes.clear();
+            if picker && !matches!(item, Action::Close | Action::Quit) {
+                self.catalog.repaint = true;
+            } else {
+                self.close();
+                bounds = None;
+                output.shapes.clear();
+            }
         }
         self.action_hovered = output.platform_output.cursor_icon == egui::CursorIcon::PointingHand;
         self.bounds = bounds;
@@ -296,7 +274,7 @@ pub(super) fn button_hovered(ui: &egui::Ui, rect: Rect) -> bool {
 pub(super) const INK: Color = Color::from_rgb(85, 53, 69);
 pub(super) const BERRY: Color = Color::from_rgb(170, 56, 97);
 
-fn bunny(p: &Painter, c: Pos2) {
+pub(super) fn bunny(p: &Painter, c: Pos2) {
     use egui::epaint::EllipseShape;
     let pink = Color::from_rgb(251, 142, 165);
     for sign in [-1., 1.] {
@@ -316,7 +294,7 @@ fn bunny(p: &Painter, c: Pos2) {
     }
 }
 
-fn icon(p: &Painter, c: Pos2, item: Action, paused: bool) {
+pub(super) fn icon(p: &Painter, c: Pos2, item: Action, paused: bool) {
     let stroke = Stroke::new(1.6, BERRY);
     let line = |x, y| p.line_segment([c - vec2(x, y), c + vec2(x, y)], stroke);
     match item {
@@ -417,34 +395,22 @@ mod tests {
     }
 
     #[test]
-    fn desktop_panel_fits_the_visible_part_of_a_moved_canvas() {
-        for (origin, expected) in [
-            ([-208, -322], [208, 322, 212, 278]),
-            ([688, 222], [0, 0, 212, 278]),
-        ] {
-            let mut state = Controls::default();
-            state.menu(210., 240.);
-            state.constrain_menu(origin, [900, 500]);
-            let _ = state.layout(
-                Viewport {
-                    logical: [420, 600],
-                    scale: 1.,
-                },
-                true,
-                &mut false,
-            );
-            assert_eq!(state.menu_bounds(), Some(expected));
-        }
-    }
-
-    #[test]
-    fn cursor_tracks_visible_buttons_even_when_paused() {
+    fn picker_scroll_changes_rows_without_zooming() {
         let mut state = Controls::default();
-        state
-            .catalog
-            .add("Models", vec![("First".into(), vec!["load".into()])]);
-        let render = |state: &mut Controls| {
-            let _ = state.layout(
+        state.catalog.add(
+            "Outfits",
+            Some("outfit"),
+            (0..23)
+                .map(|i| {
+                    (
+                        format!("Clothes {i}"),
+                        vec!["play".into(), format!("outfit/{i}")],
+                    )
+                })
+                .collect(),
+        );
+        let render = |s: &mut Controls| {
+            let _ = s.layout(
                 Viewport {
                     logical: [420, 600],
                     scale: 1.,
@@ -453,24 +419,17 @@ mod tests {
                 &mut true,
             );
         };
-        // Clamping the menu can place its first row under a stationary pointer.
-        state.menu(308., 392.);
-        state.pointer(308., 392., None);
+        state.menu(0., 0.);
         render(&mut state);
-        assert!(state.menu_action_hovered());
-        state.pointer(280., 340., None);
-        render(&mut state);
-        assert!(!state.menu_action_hovered());
+        state.scroll(false);
         for pressed in [None, Some(true), Some(false)] {
-            state.pointer(380., 346., pressed);
+            state.pointer(48., 134., pressed);
             render(&mut state);
             assert!(state.menu_action_hovered());
         }
-        render(&mut state);
-        assert!(!state.menu_action_hovered());
-        state.pointer(300., 388., None);
-        render(&mut state);
-        assert!(state.menu_action_hovered());
+        assert!(state.is_open());
+        assert_eq!(state.zoom(), 1.);
+        assert_eq!(state.catalog.take().unwrap(), ["play", "outfit/2"]);
         assert!(state.pointer_gone());
         render(&mut state);
         assert!(!state.menu_action_hovered());

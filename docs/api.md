@@ -81,6 +81,8 @@ player.free();
 | `pose.needs_tick()` | `player.needsTick` | 宿主是否还需安排时间回调 |
 | `pose.elapsed()` | `player.elapsed` | 本实例累计推进的秒数 |
 
+网页可用 `preview(id)` 预览演出，调用 `preview()` 取消。返回值表示预览是否改变。用 `choose(id)` 应用选择并结束预览，`clearChoice(kind)` 恢复该分类的默认状态。点选使用优先级 1。应用或清除后需要 `draw()`。`selected` 返回已选命令 ID，不含预览。预览和主姿势共用贴图和曲线，分别维护时间、播放与物理状态。`needsTick` 和 `advance(seconds)` 同时考虑两者，主姿势暂停期间预览仍可播放，`elapsed` 与 `parameters()` 始终反映主姿势。
+
 调用者持有时钟。Wayland 使用单调时钟与 wl_surface.frame，网页使用 requestAnimationFrame。暂停或隐藏后重新建立时间基准。调用 `advance` 不会自动提交 GPU 帧，手动修改、尺寸变化和菜单输入仍需调用 `draw`。自动参数不变时无需重画。若只需 CPU 采样，可通过 `Pose::from_model` 从 Ayagami 模型创建独立姿势，见 [check-poses](../crates/scene/examples/check-poses.rs)。
 
 - 宿主把向下为正的像素 Y 转为向上为正的视线。桌面端使用当前显示器的光标位置，按输出缩放换算为逻辑坐标。视线以角色画布中心为原点，在画布外仍随指针移动。只有局部坐标时，指针离开输入区后保持最后的视线目标。网页示例在指针离开 Canvas 时回正。头部使用对应方向可用范围的 65%，身体 25%，眼球使用完整范围，以指数平滑减小跳变。

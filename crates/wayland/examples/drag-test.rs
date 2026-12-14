@@ -192,18 +192,27 @@ fn main() -> Result<()> {
             sync()?;
             pointer.button(time + 420, 0x111, ButtonState::Released);
             sync()?;
-            let [mw, mh] = moeland_viewer::Controls::DESKTOP_MENU_SIZE;
+            let status = moeland::ipc::request(&["status".into()])?;
+            let [mx, my, mw, mh]: [i32; 4] = serde_json::from_value(status["menu"].clone())?;
             ensure!(
-                origin()? == [previous[0], h as i32 - mh],
+                my >= 0 && my + mh <= h as i32 && mx >= 0 && mx + mw <= w as i32,
                 "menu clipped at bottom"
             );
-            pointer.motion_absolute(time + 490, w - mw as u32 / 2, h - 64, w, h);
+            ensure!(
+                status["canvas_origin"] == serde_json::json!(previous),
+                "menu moved the model"
+            );
+            pointer.motion_absolute(time + 490, (mx + mw - 27) as u32, (my + 23) as u32, w, h);
             sync()?;
             pointer.button(time + 560, 0x110, ButtonState::Pressed);
             sync()?;
             pointer.button(time + 630, 0x110, ButtonState::Released);
             sync()?;
-            ensure!(origin()? == previous, "closing menu changed position");
+            let after = moeland::ipc::request(&["status".into()])?;
+            ensure!(
+                after["menu"].is_null() && origin()? == previous,
+                "closing menu changed position from {previous:?}: {after}"
+            );
         }
     }
     println!("all four corners and re-grabs verified");

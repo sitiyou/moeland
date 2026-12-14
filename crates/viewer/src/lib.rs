@@ -224,6 +224,9 @@ impl<'a> Viewer<'a> {
         let mut overlay = None;
         if let Some(ui) = &mut self.ui {
             let mut paused = self.scene.pose().paused();
+            if controls.is_open() && !controls.catalog.is_empty() {
+                controls.catalog.sync(&self.scene.pose().selected());
+            }
             let output = controls.layout(self.viewport, self.capabilities.can_quit, &mut paused);
             self.scene.pose_mut().set_paused(paused);
             let jobs = controls

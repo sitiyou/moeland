@@ -66,6 +66,7 @@ pub struct Scene {
     canvas: CanvasProperties,
     model: Arc<ParsedModel>,
     pose: Pose,
+    preview: Option<(String, Pose)>,
 }
 
 impl Scene {
@@ -105,6 +106,7 @@ impl Scene {
 
         Ok(Self {
             pose,
+            preview: None,
             renderer,
             canvas,
             model,
@@ -127,6 +129,55 @@ impl Scene {
     }
     pub fn pose_mut(&mut self) -> &mut Pose {
         &mut self.pose
+    }
+
+    /// Preview against an independent clock and physics state. The model,
+    /// GPU textures and decoded clips stay shared, and the real pose keeps
+    /// its selection, locks and pause state throughout.
+    pub fn preview(&mut self, id: Option<&str>) -> Result<bool> {
+        if self.preview_id() == id {
+            return Ok(false);
+        }
+        if let Some(id) = id {
+            let mut pose = self.pose.clone();
+            pose.set_paused(false);
+            pose.play(id, 1)?;
+            pose.invalidate();
+            self.preview = Some((id.to_owned(), pose));
+        } else {
+            self.preview = None;
+            self.pose.invalidate();
+        }
+        Ok(true)
+    }
+
+    /// Apply a picker selection, continuing a matching preview if still active.
+    pub fn choose(&mut self, id: &str) -> Result<()> {
+        let trial = self.preview.as_ref().filter(|(current, _)| current == id);
+        self.pose.choose(id, trial.map(|(_, pose)| pose))?;
+        self.preview(None)?;
+        Ok(())
+    }
+
+    pub fn clear_choice(&mut self, kind: &str) -> Result<()> {
+        self.pose.clear_choice(kind)?;
+        self.preview(None)?;
+        Ok(())
+    }
+
+    pub fn preview_id(&self) -> Option<&str> {
+        self.preview.as_ref().map(|(id, _)| id.as_str())
+    }
+
+    pub fn advance_preview(&mut self, dt: f64) -> Result<bool> {
+        match &mut self.preview {
+            Some((_, pose)) => pose.advance(dt),
+            None => Ok(false),
+        }
+    }
+
+    pub fn preview_needs_tick(&self) -> bool {
+        self.preview.as_ref().is_some_and(|(_, p)| p.needs_tick())
     }
 
     pub fn set_parameter(&mut self, id: &str, value: f32) -> Result<()> {
@@ -213,10 +264,12 @@ impl Scene {
             colorspace: RenderColorspace::SRgb,
         };
         let driver = self.renderer.driver();
-        self.pose
-            .apply(|id, value| Ok(driver.set_param_by_id(id, value)?))?;
-        self.pose
-            .apply_parts(|id, v| Ok(driver.set_part_opacity_by_id(id, v)?))?;
+        let pose = match &mut self.preview {
+            Some((_, preview)) => preview,
+            None => &mut self.pose,
+        };
+        pose.apply(|id, value| Ok(driver.set_param_by_id(id, value)?))?;
+        pose.apply_parts(|id, v| Ok(driver.set_part_opacity_by_id(id, v)?))?;
         self.renderer.prepare(encoder, &options);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
