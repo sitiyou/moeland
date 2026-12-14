@@ -71,15 +71,15 @@ def check(binary, manifest, scale):
         )
         time.sleep(0.2)
         moved = bounds()
-        assert abs((larger[0] - moved[0]) / scale - 190) < 25, (larger, moved)
-        dy = min(80, h - 660)
+        dx, dy = 190, 80
+        assert abs((larger[0] - moved[0]) / scale - dx) < 25, (larger, moved)
         assert abs((larger[1] - moved[1]) / scale - dy) < 25, (larger, moved)
         status = json.loads(
             subprocess.check_output([binary.parent / "moelandctl", "status"])
         )
         assert status["logical"] == [462, 660], status
-        assert status["origin"] == [w - 462 - 190, h - 660 - dy], status
-        x, y = w - 231 - 190, h - 396 - dy
+        assert status["origin"] == [w - 462 - dx, h - 660 - dy], status
+        x, y = w - 231 - dx, h - 396 - dy
         # Releasing must restore click-through and translate menu picking with
         # the child. If the empty corner opens a menu, the next click closes it.
         cursor(20, 20)
@@ -93,6 +93,13 @@ def check(binary, manifest, scale):
         )
         assert abs(status["zoom"] - min(1.21, h / 600)) < 0.001, status
 
+        if scale == 2:
+            assert status["origin"][1] < 0, status
+            subprocess.run([binary.parent / "moelandctl", "restore"], check=True)
+            restored = json.loads(
+                subprocess.check_output([binary.parent / "moelandctl", "status"])
+            )
+            assert restored["origin"] == [status["origin"][0], 0], restored
         print(scale, before, larger, moved, flush=True)
     finally:
         if app.poll() is None:

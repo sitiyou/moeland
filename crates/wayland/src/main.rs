@@ -224,6 +224,9 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         }
         let surface_zoom = app.controls.zoom().max(1.);
         app.placement.resize(work, surface_zoom);
+        if app.controls.is_open() {
+            app.controls.constrain_menu(app.origin(), work);
+        }
         let desired = Viewport {
             logical: app.placement.size(),
             scale: app.scale,
@@ -322,6 +325,10 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         if let Some(mask) = viewer.poll_mask()? {
             model_region = mask;
         }
+        if !desktop.hidden && !app.controls.is_open() {
+            app.placement.keep_reachable(&model_region);
+        }
+        let position = app.origin();
         let bounds = if desktop.locked || desktop.hidden {
             Vec::new()
         } else if app.placement.dragging() {
@@ -332,18 +339,11 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
                 .iter()
                 .copied()
                 .chain(app.controls.menu_bounds())
-                .map(|[x, y, w, h]| {
-                    [
-                        x + app.placement.origin[0],
-                        y + app.placement.origin[1],
-                        w,
-                        h,
-                    ]
-                })
+                .map(|[x, y, w, h]| [x + position[0], y + position[1], w, h])
                 .collect()
         };
-        if origin != app.placement.origin {
-            origin = app.placement.origin;
+        if origin != position {
+            origin = position;
             child.set_position(origin[0], origin[1]);
             commit_input = true;
         }
@@ -453,6 +453,18 @@ struct App {
     pointer: Option<wl_pointer::WlPointer>,
     position: [f32; 2],
     controls: Controls,
+}
+
+impl App {
+    // The menu shares the model surface. Make space only while it is open,
+    // without changing the position the user chose or the zoom anchor.
+    fn origin(&self) -> [i32; 2] {
+        if self.controls.is_open() {
+            self.placement.showing(Controls::DESKTOP_MENU_SIZE)
+        } else {
+            self.placement.origin
+        }
+    }
 }
 
 delegate_noop!(App: ignore wp_viewport::WpViewport);
@@ -623,7 +635,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
         _: &QueueHandle<Self>,
     ) {
         use wl_pointer::{Axis::VerticalScroll, ButtonState::Pressed, Event};
-        let [x, y] = app.placement.local(app.position);
+        let [x, y] = Placement::local(app.origin(), app.position);
         match event {
             Event::Enter {
                 surface_x,
@@ -640,7 +652,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
                     app.placement.drag(app.position);
                     return;
                 }
-                let local = app.placement.local(app.position);
+                let local = Placement::local(app.origin(), app.position);
                 if !app.controls.is_open() {
                     app.gaze = Some(gaze(local, app.placement.size()));
                     return;

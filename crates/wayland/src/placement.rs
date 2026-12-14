@@ -9,6 +9,8 @@ pub struct Placement {
     // Remember the unclamped centre, including half-pixel positions. Zooming
     // against a screen edge then back out must restore the original location.
     center2: [i32; 2],
+    // Only a deliberate drag may opt an axis out of fitting on zoom.
+    overflow: [bool; 2],
 }
 
 enum Grab {
@@ -46,6 +48,8 @@ impl Placement {
     }
 
     fn remember_center(&mut self) {
+        let limit = self.limit();
+        self.overflow = std::array::from_fn(|i| !(0..=limit[i]).contains(&self.origin[i]));
         self.center2 = std::array::from_fn(|i| 2 * self.origin[i] + self.size[i] as i32);
     }
 
@@ -60,8 +64,14 @@ impl Placement {
         self.size = size;
         let previous = self.origin;
         let limit = self.limit();
-        self.origin =
-            std::array::from_fn(|i| ((self.center2[i] - size[i] as i32) / 2).clamp(0, limit[i]));
+        self.origin = std::array::from_fn(|i| {
+            let center = (self.center2[i] - size[i] as i32) / 2;
+            if self.overflow[i] {
+                self.constrain(i, center, 1)
+            } else {
+                center.clamp(0, limit[i])
+            }
+        });
         if let Some(Grab::Offset(offset)) = &mut self.grab {
             for i in 0..2 {
                 offset[i] += (previous[i] - self.origin[i]) as f32;
@@ -70,8 +80,8 @@ impl Placement {
     }
 
     /// Pointer events always belong to the fixed work-area surface.
-    pub fn local(&self, point: [f32; 2]) -> [f32; 2] {
-        std::array::from_fn(|i| point[i] - self.origin[i] as f32)
+    pub fn local(origin: [i32; 2], point: [f32; 2]) -> [f32; 2] {
+        std::array::from_fn(|i| point[i] - origin[i] as f32)
     }
 
     pub fn dragging(&self) -> bool {
@@ -83,21 +93,75 @@ impl Placement {
         self.grab = Some(if point.iter().any(|&v| v < 0.) {
             Grab::AwaitingPosition
         } else {
-            Grab::Offset(self.local(point))
+            Grab::Offset(Self::local(self.origin, point))
         });
     }
 
     pub fn drag(&mut self, point: [f32; 2]) {
         match self.grab {
             Some(Grab::Offset(offset)) => {
-                let limit = self.limit();
                 self.origin = std::array::from_fn(|i| {
-                    ((point[i] - offset[i]).round() as i32).clamp(0, limit[i])
+                    self.constrain(i, (point[i] - offset[i]).round() as i32, 1)
                 });
                 self.remember_center();
             }
             Some(Grab::AwaitingPosition) => self.begin(point),
             None => (),
+        }
+    }
+
+    // Keep some overlap even when the compositor delivers motion outside
+    // the output. A fully occluded surface may stop receiving frame callbacks.
+    fn constrain(&self, axis: usize, value: i32, overlap: i32) -> i32 {
+        let size = self.size[axis] as i32;
+        let overlap = overlap.min(size);
+        value.clamp(overlap - size, self.work[axis] as i32 - overlap)
+    }
+
+    pub fn showing(&self, minimum: [i32; 2]) -> [i32; 2] {
+        std::array::from_fn(|i| self.constrain(i, self.origin[i], minimum[i]))
+    }
+
+    pub fn restore(&mut self) {
+        self.end();
+        if self.overflow.contains(&true) {
+            self.origin = self.showing(self.size.map(|v| v as i32));
+            self.remember_center();
+        }
+    }
+
+    /// Transparent padding cannot serve as a handle. Move by the smallest
+    /// distance that brings a real hit rectangle in reach, including at corners.
+    pub fn keep_reachable(&mut self, mask: &[[i32; 4]]) {
+        if self.dragging() || !self.overflow.contains(&true) {
+            return;
+        }
+        let mut best = i64::MAX;
+        let mut origin = self.origin;
+        for rect in mask {
+            let candidate: [i32; 2] = std::array::from_fn(|i| {
+                let work = self.work[i] as i32;
+                let inset = 24.min((work - 1) / 2);
+                let first = rect[i];
+                let last = first + rect[i + 2] - 1;
+                self.origin[i].clamp(inset - last, work - 1 - inset - first)
+            });
+            let distance = (0..2)
+                .map(|i| i64::from(candidate[i] - self.origin[i]).pow(2))
+                .sum::<i64>();
+            // A little hysteresis prevents breathing or a moving lock of
+            // hair near the edge from nudging the whole model every frame.
+            if distance <= 8 * 8 {
+                return;
+            }
+            if distance < best {
+                best = distance;
+                origin = candidate;
+            }
+        }
+        if origin != self.origin {
+            self.origin = origin;
+            self.remember_center();
         }
     }
 
@@ -124,7 +188,7 @@ mod tests {
             [943., 325.],
         ] {
             placement.drag(point);
-            assert_eq!(placement.local(point), [210., 240.]);
+            assert_eq!(Placement::local(placement.origin, point), [210., 240.]);
         }
         placement.end();
         placement.drag([0., 0.]);
@@ -135,18 +199,62 @@ mod tests {
     }
 
     #[test]
-    fn viewport_stays_in_work_area() {
-        let mut placement = Placement::initial([900, 500]);
-        assert_eq!(placement.size(), [420, 500]);
-        placement.begin([492., 12.]);
-        placement.drag([-800., 900.]);
-        assert_eq!(placement.origin, [0, 0]);
-        placement.drag([140., 12.]);
-        assert_eq!(placement.origin, [128, 0]);
-        placement.drag([1200., 12.]);
-        assert_eq!(placement.origin, [480, 0]);
-        placement.resize([500, 400], 1.);
-        assert_eq!(placement.origin, [80, 0]);
+    fn drag_follows_the_grab_across_every_edge_even_on_a_full_height_canvas() {
+        let mut p = Placement::initial([900, 500]);
+        assert_eq!(p.size(), [420, 500]);
+        p.begin([690., 250.]);
+        for point in [[0., 0.], [899., 499.], [899., 0.], [0., 499.]] {
+            p.drag(point);
+            assert_eq!(Placement::local(p.origin, point), [210., 250.]);
+        }
+        p.end();
+        assert_eq!(p.origin, [-210, 249]);
+        p.begin([0., 499.]);
+        p.drag([400., 250.]);
+        p.end();
+        assert_eq!(p.origin, [190, 0]);
+    }
+
+    #[test]
+    fn keep_a_real_hit_target_at_a_corner_even_with_transparent_padding() {
+        let mut p = Placement::initial([900, 500]);
+        p.begin([690., 250.]);
+        p.drag([-800., 900.]);
+        let mask = [[80, 60, 200, 20], [180, 200, 80, 30]];
+        p.keep_reachable(&mask);
+        assert_eq!(p.origin, [-419, 499]); // still dragging
+        p.end();
+        p.keep_reachable(&[]);
+        assert_eq!(p.origin, [-419, 499]);
+        p.keep_reachable(&mask);
+        assert_eq!(p.origin, [-255, 415]);
+        assert_eq!(Placement::local(p.origin, [24., 475.]), [279., 60.]);
+        p.keep_reachable(&mask);
+        assert_eq!(p.origin, [-255, 415]);
+        assert_eq!(
+            p.showing(moeland_viewer::Controls::DESKTOP_MENU_SIZE),
+            [-208, 222]
+        );
+        assert_eq!(p.origin, [-255, 415]);
+        p.restore();
+        assert_eq!(p.origin, [0, 0]);
+    }
+
+    #[test]
+    fn zoom_preserves_overhang_only_on_the_axis_dragged_outside() {
+        let work = [1280, 900];
+        let mut p = Placement::initial(work);
+        p.begin([1070., 540.]);
+        p.drag([130., 540.]);
+        p.end();
+        assert_eq!(p.origin, [-80, 300]);
+        p.resize(work, 1.1);
+        assert_eq!(p.origin, [-101, 240]);
+        p.resize(work, 1.);
+        assert_eq!(p.origin, [-80, 300]);
+        p.restore();
+        p.resize(work, 1.1);
+        assert_eq!(p.origin, [0, 240]);
     }
 
     #[test]

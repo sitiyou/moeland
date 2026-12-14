@@ -36,7 +36,24 @@ pub struct Controls {
     pub catalog: crate::Catalog,
 }
 
+const fn menu_size(rows: usize) -> [i32; 2] {
+    [212, 62 + 36 * rows as i32]
+}
+
 impl Controls {
+    pub const DESKTOP_MENU_SIZE: [i32; 2] = menu_size(ITEMS.len());
+
+    /// Keep the panel in the part of the canvas visible on the desktop.
+    pub fn constrain_menu(&mut self, origin: [i32; 2], work: [u32; 2]) {
+        if let Some(pos) = &mut self.position {
+            for i in 0..2 {
+                let start = -origin[i] as f32;
+                let span = (work[i] as i32 - Self::DESKTOP_MENU_SIZE[i]).max(0);
+                pos[i] = pos[i].clamp(start, start + span as f32);
+            }
+        }
+    }
+
     pub fn font(&self, bytes: Vec<u8>, index: u32) {
         let mut fonts = egui::FontDefinitions::default();
         let mut font = egui::FontData::from_owned(bytes);
@@ -158,7 +175,8 @@ impl Controls {
         let mut output = self.context.run_ui(input, |ui| {
             let Some(origin) = self.position else { return };
             let count = ITEMS.len() - usize::from(!desktop);
-            let size = vec2(212., 62. + 36. * count as f32);
+            let [width, height] = menu_size(count);
+            let size = vec2(width as f32, height as f32);
             let min = origin.min(screen.max - size).max(Pos2::ZERO);
             let panel = Rect::from_min_size(min, size);
             bounds = Some([min.x as i32, min.y as i32, size.x as i32, size.y as i32]);
@@ -399,6 +417,27 @@ mod tests {
             }
             assert!(!state.is_open());
             assert_eq!(paused, expected);
+        }
+    }
+
+    #[test]
+    fn desktop_panel_fits_the_visible_part_of_a_moved_canvas() {
+        for (origin, expected) in [
+            ([-208, -322], [208, 322, 212, 278]),
+            ([688, 222], [0, 0, 212, 278]),
+        ] {
+            let mut state = Controls::default();
+            state.menu(210., 240.);
+            state.constrain_menu(origin, [900, 500]);
+            let _ = state.layout(
+                Viewport {
+                    logical: [420, 600],
+                    scale: 1.,
+                },
+                true,
+                &mut false,
+            );
+            assert_eq!(state.menu_bounds(), Some(expected));
         }
     }
 

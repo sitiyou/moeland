@@ -61,7 +61,7 @@ fn main() -> Result<()> {
     let mut expected = start;
     // First five samples caught the moving-origin bug on Hyprland. Reverse
     // direction and jump beyond the old mask before returning to the endpoint.
-    let up = (start[1] / 5).min(16);
+    let up = 16;
     let moves = [
         [-38, -up],
         [-38, -up],
@@ -92,5 +92,69 @@ fn main() -> Result<()> {
         "viewer followed the pointer after release"
     );
     println!("drag positions verified: {start:?} -> {expected:?}");
+    // Re-grab the same opaque point after releasing in each corner.
+    let grip = [(width / 2) as i32, (height * 2 / 5) as i32];
+    let mut previous = expected;
+    let right = w as i32 - 60;
+    let bottom = h as i32 - 8;
+    for (i, [x, y]) in [
+        [60, 60],
+        [right, 60],
+        [right, bottom],
+        [60, h as i32 - 60],
+        [expected[0] + grip[0], expected[1] + grip[1]],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let time = 900 + 800 * i as u32;
+        pointer.motion_absolute(
+            time,
+            (previous[0] + grip[0] - 1) as u32,
+            (previous[1] + grip[1]) as u32,
+            w,
+            h,
+        );
+        sync()?;
+        pointer.motion(time + 70, 1., 0.);
+        sync()?;
+        pointer.button(time + 140, 0x110, ButtonState::Pressed);
+        sync()?;
+        pointer.motion(
+            time + 210,
+            (x - grip[0] - previous[0]).into(),
+            (y - grip[1] - previous[1]).into(),
+        );
+        sync()?;
+        pointer.button(time + 280, 0x110, ButtonState::Released);
+        sync()?;
+        previous = [x - grip[0], y - grip[1]];
+        let actual = origin()?;
+        ensure!(
+            actual == previous,
+            "corner drag {i}: expected {previous:?}, got {actual:?}"
+        );
+        if [x, y] == [right, bottom] {
+            // The bottom sliver is shorter than the menu. Open it, click
+            // Close, then check that making room didn't move the portrait.
+            pointer.button(time + 350, 0x111, ButtonState::Pressed);
+            sync()?;
+            pointer.button(time + 420, 0x111, ButtonState::Released);
+            sync()?;
+            let [mw, mh] = moeland_viewer::Controls::DESKTOP_MENU_SIZE;
+            ensure!(
+                origin()? == [previous[0], h as i32 - mh],
+                "menu clipped at bottom"
+            );
+            pointer.motion_absolute(time + 490, w - mw as u32 / 2, h - 64, w, h);
+            sync()?;
+            pointer.button(time + 560, 0x110, ButtonState::Pressed);
+            sync()?;
+            pointer.button(time + 630, 0x110, ButtonState::Released);
+            sync()?;
+            ensure!(origin()? == previous, "closing menu changed position");
+        }
+    }
+    println!("all four corners and re-grabs verified");
     Ok(())
 }

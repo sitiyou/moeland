@@ -98,7 +98,7 @@ impl Desktop {
                 return Ok(
                     json!({"model":self.path,"indexed":self.library.models.len(),"hidden":self.hidden,"locked":self.locked,
                     "paused":pose.paused(),"elapsed":pose.elapsed(),"physics":pose.has_physics(),"warnings":pose.warnings(),"selected":pose.selected(),
-                    "output":self.output,"migration":self.migration,"scale":app.scale,"origin":app.placement.origin,
+                    "output":self.output,"migration":self.migration,"scale":app.scale,"origin":app.origin(),
                     "logical":viewer.viewport().logical,"buffer":viewer.viewport().buffer(u32::MAX)?,"zoom":app.controls.zoom(),"first_submit_ms":self.first,
                     "switch_ms":self.switches,"frame_ms":percentiles,"frames":times.len()}),
                 );
@@ -161,6 +161,7 @@ impl Desktop {
             ["unlock"] => self.locked = false,
             ["show"] => self.hidden = false,
             ["restore"] => {
+                app.placement.restore();
                 self.hidden = false;
                 self.locked = false;
             }
