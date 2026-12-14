@@ -66,15 +66,33 @@ player.free();
 
 宿主应捕获初始化的 Promise 拒绝、方法抛出的 JS Error 和异步设备错误。示例切换模型时释放旧实例，加载失败后需重新选择。当前接口仍处于原型阶段。
 
+## 参数、时间与输入
+
+| Rust | JS | 语义 |
+|---|---|---|
+| `scene.pose().parameters()` | `player.parameters()` | 按模型顺序返回 id、min、max、default、value、pinned。JS 得到独立快照 |
+| `scene.set_parameter(id, value)` | `player.setParameter(id, value)` | 锁定一个参数，自动变化跳过它。未知 ID、非有限值、超范围输入均报错，不更改原值 |
+| `scene.pose_mut().reset_parameter(id)` | `player.resetParameter(id)` | 解除锁定并恢复默认值，下一次推进时可再次自动变化 |
+| `pose.look_at(x, y)` | `player.lookAt(x, y)` | 目标位于 [-1,1]，右上为正，(0,0) 回正 |
+| `pose.set_paused(true)` | `player.paused = true` | 冻结时间和自动参数，仍可手动编辑及缩放 |
+| `pose.advance(dt)` | `player.advance(dt)` | 接收非负有限秒数。每次最多推进 0.1 秒。返回自动参数是否改变 |
+| `pose.needs_tick()` | `player.needsTick` | 宿主是否还需安排时间回调 |
+| `pose.elapsed()` | `player.elapsed` | 本实例累计推进的秒数 |
+
+调用者持有时钟。Wayland 使用单调时钟与 wl_surface.frame，网页使用 requestAnimationFrame。暂停或隐藏后重新建立时间基准。调用 `advance` 不会自动提交 GPU 帧，手动修改、尺寸变化和菜单输入仍需调用 `draw`。自动参数不变时无需重画。若只需 CPU 采样，可通过 `Pose::from_model` 从 Ayagami 模型创建独立姿势，见 [check-poses](../crates/scene/examples/check-poses.rs)。
+
+- 跟踪只接收桌面输入区或网页 Canvas 内的坐标。宿主把向下为正的像素 Y 转为向上为正的视线。鼠标离开时回正。头部使用对应方向可用范围的 65%，眼球使用完整范围，以指数平滑减小跳变。
+- 自动驱动识别 ParamAngleX/Y、ParamEyeBallX/Y、ParamEyeOpen、ParamEyeLOpen、ParamEyeROpen 和 ParamBreath。眨眼在睁眼默认值与 0 之间插值，避免进入某些转换模型的负数特殊表情。呼吸和眨眼是程序生成的周期变化，尚未读取模型自定义动作或物理。
+- [预览页](../web/app.js) 展示时间推进与内置菜单，[调参台](../web/editor.js) 展示纯 DOM 控制。后者不推进时间，便于独立观察单个参数。
+
 ## 下一步接口草案
 
 | 需求 | 共享层 | 桌面 | 网页 |
 |---|---|---|---|
-| 时间推进 | `advance(dt)`，只接收经过校验的相对秒数 | 帧回调配合单调时钟 | 宿主传入 requestAnimationFrame 的时间差 |
 | 动作与表情 | 可枚举的模型能力、带类型的命令与播放完成事件 | 菜单与未来的 IPC 都发相同命令 | 方法、事件与自定义 DOM |
 | 隐藏与暂停 | 分开维护可见性与时间推进，复显时重设时间基准 | 空输入区域，保留菜单与恢复入口 | 宿主处理页面可见性 |
 | 模型切换 | 成功构建后交换实例，丢弃过期加载结果 | 目录索引、后台读盘 | File、URL 或应用缓存 |
-| 输入 | 规范化坐标和参数值，正 Y 表示向上 | 局部指针，合成器扩展按能力启用 | Canvas 指针与触屏 |
-| 设备丢失 | 用可重新获取的源数据和参数快照重建 | 重创 Surface，保留命名空间 | 通知组件重建或提示用户 |
+| 扩展输入 | 统一逻辑像素和设备像素 | 合成器全局指针扩展按能力启用 | 多点触屏 |
+| 设备丢失 | 用可重新获取的源数据和参数快照重建 | 重新创建 Surface，保留命名空间 | 通知组件重建或提示用户 |
 
 这些接口尚未实现。等第二个实际调用场景出现后再提取抽象。文件选择、退出进程、系统托盘、窗口定位及全局指针权限保留在宿主。

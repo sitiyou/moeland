@@ -16,6 +16,18 @@ pub fn references(manifest: &[u8]) -> Result<Vec<String>, JsError> {
     moeland_scene::references(manifest).map_err(error)
 }
 
+#[wasm_bindgen(typescript_custom_section)]
+const PARAMETER_TYPE: &str = r#"
+export interface Parameter {
+    id: string;
+    min: number;
+    max: number;
+    default: number;
+    value: number;
+    pinned: boolean;
+}
+"#;
+
 #[wasm_bindgen]
 pub struct Moeland {
     viewer: Viewer<'static>,
@@ -63,6 +75,60 @@ impl Moeland {
 
     pub fn resize(&mut self, width: u32, height: u32) -> Result<(), JsError> {
         self.viewer.resize(width, height).map_err(error)
+    }
+
+    /// A detached snapshot, in model order.
+    #[wasm_bindgen(unchecked_return_type = "Parameter[]")]
+    pub fn parameters(&self) -> Result<JsValue, JsError> {
+        serde_wasm_bindgen::to_value(self.viewer.scene().pose().parameters())
+            .map_err(|e| JsError::new(&e.to_string()))
+    }
+
+    #[wasm_bindgen(js_name = resetParameter)]
+    pub fn reset_parameter(&mut self, id: &str) -> Result<(), JsError> {
+        self.viewer
+            .scene_mut()
+            .pose_mut()
+            .reset_parameter(id)
+            .map_err(error)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn paused(&self) -> bool {
+        self.viewer.scene().pose().paused()
+    }
+
+    #[wasm_bindgen(setter)]
+    pub fn set_paused(&mut self, paused: bool) {
+        self.viewer.scene_mut().pose_mut().set_paused(paused);
+    }
+
+    #[wasm_bindgen(getter, js_name = needsTick)]
+    pub fn needs_tick(&self) -> bool {
+        self.viewer.scene().pose().needs_tick()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn elapsed(&self) -> f64 {
+        self.viewer.scene().pose().elapsed()
+    }
+
+    #[wasm_bindgen(js_name = lookAt)]
+    pub fn look_at(&mut self, x: f32, y: f32) -> Result<(), JsError> {
+        self.viewer
+            .scene_mut()
+            .pose_mut()
+            .look_at(x, y)
+            .map_err(error)
+    }
+
+    /// Host supplies a delta in seconds. True means an automatic value changed.
+    pub fn advance(&mut self, seconds: f64) -> Result<bool, JsError> {
+        self.viewer
+            .scene_mut()
+            .pose_mut()
+            .advance(seconds)
+            .map_err(error)
     }
 
     #[wasm_bindgen(js_name = setParameter)]

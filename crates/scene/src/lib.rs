@@ -1,7 +1,9 @@
 #![recursion_limit = "256"]
 //! Ayagami renderer with no windowing, UI, filesystem or scheduling dependencies of its own.
 mod assets;
+mod pose;
 pub use assets::references;
+pub use pose::{Parameter, Pose};
 
 use anyhow::{Context, Result, ensure};
 use ayagami::{
@@ -21,6 +23,7 @@ pub struct Scene {
     renderer: ModelRenderer<ParsedModel, Arc<ParsedModel>>,
     canvas: CanvasProperties,
     model: Arc<ParsedModel>,
+    pose: Pose,
 }
 
 impl Scene {
@@ -44,22 +47,29 @@ impl Scene {
                 mesh.id()
             );
         }
+        let pose = Pose::from_model(&model)?;
         let mut renderer = ModelRenderer::new(device.clone(), queue.clone())?;
         let textures = textures.iter().map(Vec::as_slice).collect::<Vec<_>>();
         let model = Arc::new(model);
         renderer.load_model(model.clone(), &textures)?;
 
         Ok(Self {
+            pose,
             renderer,
             canvas,
             model,
         })
     }
 
+    pub fn pose(&self) -> &Pose {
+        &self.pose
+    }
+    pub fn pose_mut(&mut self) -> &mut Pose {
+        &mut self.pose
+    }
+
     pub fn set_parameter(&mut self, id: &str, value: f32) -> Result<()> {
-        ensure!(value.is_finite(), "non-finite parameter {id}");
-        self.renderer.driver().set_param_by_id(id, value)?;
-        Ok(())
+        self.pose.set_parameter(id, value)
     }
 
     /// Approximate hit rectangles for the last pose in top-left pixel coordinates.
@@ -116,6 +126,9 @@ impl Scene {
             mask_dimensions: dims,
             colorspace: RenderColorspace::SRgb,
         };
+        let driver = self.renderer.driver();
+        self.pose
+            .apply(|id, value| Ok(driver.set_param_by_id(id, value)?))?;
         self.renderer.prepare(encoder, &options);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

@@ -8,6 +8,7 @@
 <main>
   <header>
     <h1><img src="bunny.svg" width="42" alt="">moeland</h1>
+    <a href="editor.html">调参台</a>
     <button id="open" disabled>打开模型文件夹</button>
     <input id="folder" type="file" webkitdirectory multiple hidden>
   </header>
@@ -24,6 +25,7 @@
     <output id="status" aria-live="polite">正在准备 WebGPU…</output>
     <div id="tools" hidden>
       <button id="less" aria-label="缩小">−</button><span id="zoom"></span><button id="more" aria-label="放大">+</button>
+      <button id="pause">暂停</button>
       <button id="menu">菜单</button>
     </div>
   </footer>

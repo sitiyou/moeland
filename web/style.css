@@ -56,3 +56,27 @@ output.error {color:#a30b36}
   #open {font-size:13px; padding:7px 11px}
   footer {flex-wrap:wrap; justify-content:center; font-size:13px; padding:10px 2px}
 }
+header a {margin-left:auto; color:var(--berry); text-underline-offset:4px; font-size:14px}
+#editor {display:grid; grid-template-columns:minmax(0,1fr) 280px; gap:16px; min-height:0}
+aside {padding:12px; display:flex; flex-direction:column; gap:9px; min-width:0; overflow:auto}
+aside h2 {margin:0 0 6px}
+aside label {color:#8a596d; font-size:14px}
+aside input,aside select {font:inherit; background:#fff9f6; color:inherit; border:1px solid var(--line); padding:8px; border-radius:12px; accent-color:var(--berry)}
+aside select {flex:1; min-height:120px; font-size:14px}
+aside option {padding:5px; border-radius:7px}
+aside option:checked {background:#ffdae4; color:#742143}
+#numbers {display:flex; justify-content:space-between; font-variant-numeric:tabular-nums}
+#value {color:var(--berry); font-weight:700}
+@media (max-width:650px) {
+  #editor {grid-template-columns:1fr; grid-template-rows:1fr auto; gap:4px}
+  #editor aside {display:grid; grid-template-columns:1fr 1fr; padding:4px; gap:5px}
+  #editor aside>* {grid-column:span 2; min-width:0; min-height:0}
+  #editor aside label,#editor aside h2 {display:none}
+  #editor select {height:86px}
+  #editor #welcome p {display:none}
+  header a {font-size:12px}
+}
+@media (max-width:380px) {
+  header h1 img {display:none}
+  #tools:not([hidden]) {gap:5px}
+}

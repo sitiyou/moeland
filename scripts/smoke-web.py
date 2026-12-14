@@ -32,13 +32,22 @@ def test(page, model, url, parameter):
         # The pale pink stage has no dark pixels. A clothed portrait should have many.
         return sum(image.convert("L").histogram()[:190]) > 1000
 
+    def difference(a, b):
+        assert a.size == b.size
+        # The compositor can round unchanged RGB channels by one level.
+        return max(hi for _, hi in ImageChops.difference(a, b).getextrema())
+
     initial = capture()
     assert has_portrait(initial), errors
+    page.click("#pause")
+    expect(page.locator("#pause")).to_have_text("继续")
+    page.click("#pause")
+    expect(page.locator("#pause")).to_have_text("暂停")
     page.click("#menu")
     changed = ImageChops.difference(capture(), initial).convert("L").histogram()
     assert sum(changed[35:]) > 600, "expected visible menu on top of portrait"
     bounds = canvas.bounding_box()
-    canvas.click(position={"x": bounds["width"] - 120, "y": bounds["height"] - 146})
+    canvas.click(position={"x": bounds["width"] - 120, "y": bounds["height"] - 182})
     expect(zoom).to_have_text("110%")
     page.click("#less")
     expect(zoom).to_have_text("100%")
@@ -57,13 +66,9 @@ def test(page, model, url, parameter):
         }""")
         page.locator("#extra").set_input_files(str(model))
         page.evaluate("""async () => {
-            const { references, Moeland } = await import("/pkg/moeland_web.js");
-            const files = [...document.querySelector("#extra").files];
-            const manifest = files.find(f => f.name.endsWith(".model3.json"));
-            const root = manifest.webkitRelativePath.slice(0, -manifest.name.length);
-            const names = references(new Uint8Array(await manifest.arrayBuffer()));
-            const [moc, ...textures] = await Promise.all(names.map(async name =>
-                new Uint8Array(await files.find(f => f.webkitRelativePath === root + name).arrayBuffer())));
+            const { Moeland } = await import("/pkg/moeland_web.js");
+            const { readModel } = await import("/assets.js");
+            const { moc, textures } = await readModel([...document.querySelector("#extra").files]);
             const layer = document.createElement("canvas");
             layer.id = "second";
             layer.width = 360;
@@ -83,20 +88,55 @@ def test(page, model, url, parameter):
                 try { fn(); } catch { rejected = true; }
                 if (!rejected) throw Error("expected error");
             }
+            const param = () => extraViewer.parameters().find(p => p.id === id);
+            const initial = param();
+            if (!initial || initial.pinned || initial.default !== initial.value)
+                throw Error("wrong initial parameter snapshot");
+            let invalid = false;
+            try { extraViewer.setParameter(id, initial.max + 100); }
+            catch { invalid = true; }
+            if (!invalid || param().pinned) throw Error("accepted invalid parameter value");
+            extraViewer.setParameter(id, 20);
+            extraViewer.lookAt(-1, 1);
+            extraViewer.advance(0.05);
+            if (param().value !== 20 || !param().pinned)
+                throw Error("manual value was overridden");
+            extraViewer.paused = true;
+            if (extraViewer.advance(1) || extraViewer.elapsed !== 0.05 || extraViewer.needsTick)
+                throw Error("paused clock advanced");
+            extraViewer.resetParameter(id);
+            if (param().value !== initial.default || param().pinned)
+                throw Error("failed to reset parameter");
             extraViewer.setParameter(id, 20);
             extraViewer.draw();
         }""",
             parameter,
         )
         after = Image.open(BytesIO(extra.screenshot())).convert("RGB")
-        assert ImageChops.difference(before, after).getbbox(), (
-            "parameter had no visible effect"
-        )
+        assert difference(before, after) > 8, "parameter had no visible effect"
         page.evaluate("extraViewer.free(); document.querySelector('#second').remove()")
         page.click("#more")
         expect(zoom).to_have_text("110%")
         assert has_portrait(capture()), "first canvas lost after releasing second"
         print("Independent canvases, disabled menu, parameter and release passed")
+        page.goto(url + "/editor.html")
+        expect(page.locator("#open")).to_be_enabled(timeout=15000)
+        page.locator("#folder").set_input_files(str(model))
+        expect(page.locator("#filter")).to_be_enabled(timeout=60000)
+        page.fill("#filter", parameter)
+        page.select_option("#parameter", parameter)
+        original = capture()
+        default_value = page.locator("#value").inner_text()
+        page.locator("#slider").evaluate("""input => {
+            input.value = "20";
+            input.dispatchEvent(new Event("input"));
+        }""")
+        expect(page.locator("#value")).to_have_text("20.00")
+        assert difference(original, capture()) > 8, "slider had no effect"
+        page.click("#reset")
+        expect(page.locator("#value")).to_have_text(default_value)
+        assert difference(original, capture()) <= 1, "reset pose differs"
+        print("Parameter editor and reset passed")
     assert not errors, errors
     print("Rendered portrait, menu, zoom reversal and resize passed")
 

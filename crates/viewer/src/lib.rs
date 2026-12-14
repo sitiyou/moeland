@@ -104,6 +104,10 @@ impl<'a> Viewer<'a> {
         Ok(())
     }
 
+    pub fn scene(&self) -> &Scene {
+        &self.scene
+    }
+
     pub fn scene_mut(&mut self) -> &mut Scene {
         &mut self.scene
     }
@@ -127,11 +131,14 @@ impl<'a> Viewer<'a> {
         let mut commands = Vec::new();
         let mut overlay = None;
         if let Some(ui) = &mut self.ui {
+            let mut paused = self.scene.pose().paused();
             let output = controls.layout(
                 self.config.width,
                 self.config.height,
                 self.capabilities.can_quit,
+                &mut paused,
             );
+            self.scene.pose_mut().set_paused(paused);
             let jobs = controls
                 .context()
                 .tessellate(output.shapes, output.pixels_per_point);

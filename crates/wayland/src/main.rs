@@ -2,11 +2,13 @@ use anyhow::{Context, Result, ensure};
 use moeland_scene::{ModelData, references};
 use moeland_viewer::{Capabilities, Controls, Viewer};
 use raw_window_handle::{WaylandDisplayHandle, WaylandWindowHandle};
-use std::{fs, path::Path, ptr::NonNull};
+use std::{fs, path::Path, ptr::NonNull, time::Instant};
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
-    protocol::{wl_compositor, wl_pointer, wl_region, wl_registry, wl_seat, wl_surface},
+    protocol::{
+        wl_callback, wl_compositor, wl_pointer, wl_region, wl_registry, wl_seat, wl_surface,
+    },
 };
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1 as shell, zwlr_layer_surface_v1 as layer,
@@ -99,26 +101,53 @@ fn main() -> Result<()> {
         },
     ))?;
     drop(assets);
-    let mut last_region = None;
+    let mut last_region = Vec::new();
+    let mut previous = None;
     while !app.closed {
+        let pose = viewer.scene_mut().pose_mut();
+        if let Some([x, y]) = app.gaze.take() {
+            pose.look_at(x, y)?;
+        }
+        if app.tick {
+            let now = Instant::now();
+            if let Some(last) = previous.replace(now) {
+                app.dirty |= pose.advance(now.duration_since(last).as_secs_f64())?;
+            }
+            app.tick = false;
+        }
+        let mut commit = false;
         if app.dirty {
             viewer.draw(&mut app.controls)?;
             if app.controls.quit {
                 break;
             }
-            let region_key = (app.controls.zoom(), app.controls.menu_bounds());
-            if last_region != Some(region_key) {
+            let mut bounds = viewer.scene_mut().mesh_bounds(SIZE, app.controls.zoom());
+            bounds.extend(app.controls.menu_bounds());
+            if last_region != bounds {
                 let region = compositor.create_region(&qh, ());
-                let bounds = viewer.scene_mut().mesh_bounds(SIZE, region_key.0);
-                for [x, y, w, h] in bounds.into_iter().chain(region_key.1) {
+                for &[x, y, w, h] in &bounds {
                     region.add(x, y, w, h);
                 }
                 window.set_input_region(Some(&region));
                 region.destroy();
-                window.commit();
-                last_region = Some(region_key);
+                last_region = bounds;
+                commit = true;
             }
             app.dirty = false;
+        }
+        // One callback at a time. Idle gaps between blinks need time but no GPU work.
+        if viewer.scene().pose().needs_tick() {
+            if !app.pending {
+                previous.get_or_insert_with(Instant::now);
+                window.frame(&qh, ());
+                app.pending = true;
+                commit = true;
+            }
+        } else {
+            previous = None;
+        }
+        if commit {
+            window.commit();
         }
         queue.blocking_dispatch(&mut app)?;
     }
@@ -134,6 +163,9 @@ struct App {
     configured: bool,
     closed: bool,
     dirty: bool,
+    tick: bool,
+    pending: bool,
+    gaze: Option<[f32; 2]>,
     pointer: Option<wl_pointer::WlPointer>,
     position: [f32; 2],
     controls: Controls,
@@ -199,6 +231,27 @@ impl Dispatch<wl_seat::WlSeat, ()> for App {
     }
 }
 
+impl Dispatch<wl_callback::WlCallback, ()> for App {
+    fn event(
+        app: &mut Self,
+        _: &wl_callback::WlCallback,
+        _: wl_callback::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        app.pending = false;
+        app.tick = true;
+    }
+}
+
+fn gaze([x, y]: [f32; 2]) -> [f32; 2] {
+    [
+        (2. * x / SIZE[0] as f32 - 1.).clamp(-1., 1.),
+        (1. - 2. * y / SIZE[1] as f32).clamp(-1., 1.),
+    ]
+}
+
 impl Dispatch<wl_pointer::WlPointer, ()> for App {
     fn event(
         app: &mut Self,
@@ -223,9 +276,14 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
             } => {
                 app.position = [surface_x as f32, surface_y as f32];
                 if !app.controls.is_open() {
+                    app.gaze = Some(gaze(app.position));
                     return;
                 }
                 app.controls.pointer(app.position[0], app.position[1], None);
+            }
+            Event::Leave { .. } => {
+                app.gaze = Some([0., 0.]);
+                return;
             }
             Event::Button {
                 button: 0x111,
@@ -246,5 +304,15 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
             _ => return,
         }
         app.dirty = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn screen_top_means_look_up() {
+        assert_eq!(gaze([210., 0.]), [0., 1.]);
+        assert_eq!(gaze([210., 600.]), [0., -1.]);
     }
 }

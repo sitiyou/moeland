@@ -8,6 +8,7 @@ enum Action {
     ZoomIn,
     ZoomOut,
     Reset,
+    Playback,
     Close,
     Quit,
 }
@@ -16,6 +17,7 @@ const ITEMS: &[(&str, Action)] = &[
     ("Zoom in", Action::ZoomIn),
     ("Zoom out", Action::ZoomOut),
     ("Fit model", Action::Reset),
+    ("Pause", Action::Playback),
     ("Close menu", Action::Close),
     ("Quit moeland", Action::Quit),
 ];
@@ -71,7 +73,13 @@ impl Controls {
         self.position.is_some()
     }
 
-    pub(crate) fn layout(&mut self, width: u32, height: u32, desktop: bool) -> FullOutput {
+    pub(crate) fn layout(
+        &mut self,
+        width: u32,
+        height: u32,
+        desktop: bool,
+        paused: &mut bool,
+    ) -> FullOutput {
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(width as f32, height as f32));
         let input = RawInput {
             screen_rect: Some(screen),
@@ -118,6 +126,11 @@ impl Controls {
                 Stroke::new(1., blush),
             );
             for (index, &(label, item)) in ITEMS[..count].iter().enumerate() {
+                let label = if item == Action::Playback && *paused {
+                    "Resume"
+                } else {
+                    label
+                };
                 let rect =
                     Rect::from_min_size(min + vec2(9., 54. + index as f32 * 36.), vec2(194., 34.));
                 let response = ui.interact(rect, ui.id().with(index), Sense::click());
@@ -125,7 +138,7 @@ impl Controls {
                     painter.rect_filled(rect, 10, blush);
                 }
                 let at = rect.left_center();
-                icon(painter, at + vec2(20., 0.), item);
+                icon(painter, at + vec2(20., 0.), item, *paused);
                 painter.text(
                     at + vec2(40., 0.),
                     Align2::LEFT_CENTER,
@@ -149,6 +162,7 @@ impl Controls {
                 Action::ZoomIn => self.scroll(true),
                 Action::ZoomOut => self.scroll(false),
                 Action::Reset => self.steps = 0,
+                Action::Playback => *paused = !*paused,
                 Action::Quit => self.quit = true,
                 Action::Close => {}
             }
@@ -188,7 +202,7 @@ fn bunny(p: &Painter, c: Pos2) {
     }
 }
 
-fn icon(p: &Painter, c: Pos2, item: Action) {
+fn icon(p: &Painter, c: Pos2, item: Action, paused: bool) {
     let stroke = Stroke::new(1.6, BERRY);
     let line = |x, y| p.line_segment([c - vec2(x, y), c + vec2(x, y)], stroke);
     match item {
@@ -197,6 +211,20 @@ fn icon(p: &Painter, c: Pos2, item: Action) {
             line(3.6, 0.);
             if item == Action::ZoomIn {
                 line(0., 3.6);
+            }
+        }
+        Action::Playback if paused => {
+            p.circle_stroke(c, 8., stroke);
+            p.add(egui::Shape::convex_polygon(
+                vec![c + vec2(-2., -4.), c + vec2(4., 0.), c + vec2(-2., 4.)],
+                BERRY,
+                Stroke::NONE,
+            ));
+        }
+        Action::Playback => {
+            p.circle_stroke(c, 8., stroke);
+            for x in [-2., 2.] {
+                p.line_segment([c + vec2(x, -3.), c + vec2(x, 3.)], stroke);
             }
         }
         Action::Close => {
@@ -232,15 +260,31 @@ mod tests {
     }
 
     #[test]
+    fn playback_toggles_and_closes() {
+        let mut state = Controls::default();
+        let mut paused = false;
+        for expected in [true, false] {
+            state.menu(0., 0.);
+            let _ = state.layout(400, 600, true, &mut paused);
+            for pressed in [true, false] {
+                state.pointer(90., 178., Some(pressed));
+                let _ = state.layout(400, 600, true, &mut paused);
+            }
+            assert!(!state.is_open());
+            assert_eq!(paused, expected);
+        }
+    }
+
+    #[test]
     fn clamped_menu_accepts_click_in_both_hosts() {
         for desktop in [true, false] {
             let mut state = Controls::default();
             state.menu(399., 599.);
-            let _ = state.layout(400, 600, desktop);
-            let y = if desktop { 429. } else { 465. };
+            let _ = state.layout(400, 600, desktop, &mut false);
+            let y = if desktop { 393. } else { 429. };
             for pressed in [true, false] {
                 state.pointer(310., y, Some(pressed));
-                let _ = state.layout(400, 600, desktop);
+                let _ = state.layout(400, 600, desktop, &mut false);
             }
             assert!(!state.is_open());
             assert!(state.menu_bounds().is_none());
