@@ -27,6 +27,10 @@ uv run --no-project --with pillow python scripts/smoke-wayland.py /path/to/model
 uv run --no-project --with playwright --with pillow python scripts/smoke-scale.py /path/to/model-directory
 ```
 
+### Hyprland 拖动回归
+
+在隔离的 Hyprland 0.57.2（1280 × 720）里使用虚拟指针连续移动五次，每次向左 38、向上 16 个逻辑像素。原先移动输入图层后，后续事件中的局部坐标会变化，最终只移动了 76 × 32。改为固定输入表面后，角色原点从 (860, 120) 逐步移至 (670, 40)。增加反向、单步横移 300 像素和松手后继续移动指针的检查。暂停状态下，平移前后对应的 420 × 600 截图像素完全一致。Sway 的四档缩放还会测试松手后在透明处右击及在新位置点菜单。
+
 ## 动画与资源
 
 2026-12-14，AMD GPU、Mesa 26.3.1、RADV。加载动画包后重新跑 audit，921 份清单可读、921 份 GPU 加载、921 帧非空、921 份时间一致性通过。后者用同一动作与视线输入按 30 Hz 和 120 Hz 推进 2 秒，每 1/30 秒核对全部参数（容差 0.0001）与部件不透明度。905 份带物理。共 57,817 个动作入口、10,722 个表情入口、48 套衣装，包含重复引用。

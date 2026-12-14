@@ -8,7 +8,7 @@
 
 ## Wayland
 
-需要 Rust 1.97+、pkg-config、Wayland 客户端开发库、Vulkan 驱动、中日文字体、Fontconfig 和支持 wl_output v4、wlr-layer-shell、viewporter、fractional-scale 的合成器。在仓库根目录运行，传入一个可信的本地模型清单。
+需要 Rust 1.97+、pkg-config、Wayland 客户端开发库、Vulkan 驱动、中日文字体、Fontconfig 和支持 wl_output v4、wl_shm、wl_subcompositor、wlr-layer-shell、viewporter、fractional-scale 的合成器。在仓库根目录运行，传入一个可信的本地模型清单。
 
 ```bash
 cargo run --locked -- "/path/to/models/Sample/Sample.model3.json"

@@ -150,8 +150,7 @@ impl Desktop {
             ["lock"] | ["hide"] => {
                 server.available()?;
                 app.controls.close();
-                app.placement.grab = None;
-                app.drag = None;
+                app.placement.end();
                 app.gaze = Some([0., 0.]);
                 if args[0] == "hide" {
                     self.hidden = true

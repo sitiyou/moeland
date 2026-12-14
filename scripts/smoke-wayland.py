@@ -73,6 +73,19 @@ def check(binary, manifest, scale):
         moved = bounds()
         assert abs((larger[0] - moved[0]) / scale - 190) < 25, (larger, moved)
         assert abs((larger[1] - moved[1]) / scale - 80) < 25, (larger, moved)
+        # Releasing must restore click-through and translate menu picking with
+        # the child. If the empty corner opens a menu, the next click closes it.
+        cursor(20, 20)
+        click(3)
+        cursor(x - 190, y - 80)
+        click(3)
+        cursor(x - 190 + 50, y - 80 + 70)
+        click(1)
+        status = json.loads(
+            subprocess.check_output([binary.parent / "moelandctl", "status"])
+        )
+        assert abs(status["zoom"] - 1.21) < 0.001, status
+        assert status["origin"] == [w - 420 - 190, h - 600 - 80], status
         print(scale, before, larger, moved, flush=True)
     finally:
         if app.poll() is None:

@@ -1,4 +1,4 @@
-//! Send a real implicit pointer grab to an isolated Sway test session.
+//! Send a real implicit pointer grab to an isolated Wayland test session.
 use anyhow::{Result, ensure};
 use std::{thread::sleep, time::Duration};
 use wayland_client::{
@@ -40,13 +40,54 @@ fn main() -> Result<()> {
         sleep(Duration::from_millis(70));
         Ok(())
     };
+    let origin = || -> Result<[i32; 2]> {
+        let status = moeland::ipc::request(&["status".into()])?;
+        Ok(serde_json::from_value(status["origin"].clone())?)
+    };
+    let start = origin()?;
+    // Start on the portrait of a newly opened, bottom-right anchored viewer.
+    let [w, h] = [
+        u32::try_from(start[0])? + 420,
+        u32::try_from(start[1])? + 600,
+    ];
+    pointer.motion_absolute(10, w - 211, h - 360, w, h);
+    sync()?;
+    pointer.motion(50, 1., 0.);
+    sync()?;
     pointer.button(100, 0x110, ButtonState::Pressed);
     sync()?;
-    for i in 0..5 {
-        pointer.motion(170 + i * 70, -38., -16.);
+    let mut expected = start;
+    // First five samples caught the moving-origin bug on Hyprland. Reverse
+    // direction and jump beyond the old mask before returning to the endpoint.
+    let moves = [
+        [-38, -16],
+        [-38, -16],
+        [-38, -16],
+        [-38, -16],
+        [-38, -16],
+        [95, 38],
+        [-300, 0],
+        [205, -38],
+    ];
+    for (i, [dx, dy]) in moves.into_iter().enumerate() {
+        pointer.motion(170 + i as u32 * 70, dx.into(), dy.into());
         sync()?;
+        expected[0] += dx;
+        expected[1] += dy;
+        let actual = origin()?;
+        ensure!(
+            actual == expected,
+            "drag step {i}: expected {expected:?}, got {actual:?}"
+        );
     }
-    pointer.button(520, 0x110, ButtonState::Released);
+    pointer.button(760, 0x110, ButtonState::Released);
     sync()?;
+    pointer.motion(830, 30., 0.);
+    sync()?;
+    ensure!(
+        origin()? == expected,
+        "viewer followed the pointer after release"
+    );
+    println!("drag positions verified: {start:?} -> {expected:?}");
     Ok(())
 }

@@ -11,13 +11,14 @@ use moeland_viewer::{Capabilities, Controls, Viewer, Viewport};
 use placement::Placement;
 use raw_window_handle::{WaylandDisplayHandle, WaylandWindowHandle};
 use rustix::event::{PollFd, PollFlags, poll};
-use std::{path::PathBuf, ptr::NonNull, time::Instant};
+use std::{os::fd::AsFd, path::PathBuf, ptr::NonNull, time::Instant};
 use wayland_client::protocol::wl_output;
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
-        wl_callback, wl_compositor, wl_pointer, wl_region, wl_registry, wl_seat, wl_surface,
+        wl_buffer, wl_callback, wl_compositor, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm,
+        wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
     },
 };
 use wayland_protocols::wp::{
@@ -100,24 +101,31 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         .context("requested output not available")?;
     desktop.output = Some(name.clone());
     app.active = id;
-    let window = compositor.create_surface(&qh, ());
+    let subcompositor: wl_subcompositor::WlSubcompositor = globals
+        .bind(&qh, 1..=1, ())
+        .context("wl_subcompositor required")?;
+    let shm: wl_shm::WlShm = globals.bind(&qh, 1..=1, ()).context("wl_shm required")?;
+    // The layer never moves. Sway and Hyprland use different surface origins
+    // during implicit grabs, so moving the pointer target can feed its own
+    // displacement back into the next motion event.
+    let input = compositor.create_surface(&qh, ());
     let layer = shell.get_layer_surface(
-        &window,
+        &input,
         Some(output),
         shell::Layer::Overlay,
         "moeland".into(),
         &qh,
         (),
     );
-    let viewport = viewporter.get_viewport(&window, &qh, ());
-    let _scale = scales.get_fractional_scale(&window, &qh, ());
-    // Ask the compositor for the usable rect before choosing our anchored size.
+    let work_view = viewporter.get_viewport(&input, &qh, ());
+    let _scale = scales.get_fractional_scale(&input, &qh, ());
+
     layer.set_size(0, 0);
     layer.set_anchor(
         layer::Anchor::Top | layer::Anchor::Left | layer::Anchor::Bottom | layer::Anchor::Right,
     );
     layer.set_keyboard_interactivity(layer::KeyboardInteractivity::None);
-    window.commit();
+    input.commit();
 
     while !app.configured && !app.closed {
         queue.blocking_dispatch(&mut app)?;
@@ -125,12 +133,29 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
     ensure!(!app.closed, "layer closed before first frame");
     let logical = app.placement.size();
     ensure!(!logical.contains(&0), "empty layer work area");
-    layer.set_size(logical[0], logical[1]);
-    layer.set_anchor(layer::Anchor::Top | layer::Anchor::Left);
+    let mut work = app.placement.work;
+    work_view.set_destination(work[0] as i32, work[1] as i32);
+    // A single zero-filled ARGB pixel keeps the parent mapped without a
+    // fullscreen swapchain. Only the model-sized child ever renders on GPU.
+    let fd = rustix::fs::memfd_create("moeland-input", rustix::fs::MemfdFlags::CLOEXEC)?;
+    rustix::fs::ftruncate(&fd, 4)?;
+    let pool = shm.create_pool(fd.as_fd(), 4, &qh, ());
+    let pixel = pool.create_buffer(0, 1, 1, 4, wl_shm::Format::Argb8888, &qh, ());
+    pool.destroy();
+    let empty = compositor.create_region(&qh, ());
+    input.set_input_region(Some(&empty));
+    input.attach(Some(&pixel), 0, 0);
+    input.damage_buffer(0, 0, 1, 1);
+    let window = compositor.create_surface(&qh, ());
+    let child = subcompositor.get_subsurface(&window, &input, &qh, ());
+    child.set_desync();
+    window.set_input_region(Some(&empty));
+    empty.destroy();
+    let viewport = viewporter.get_viewport(&window, &qh, ());
     viewport.set_destination(logical[0] as i32, logical[1] as i32);
     let mut origin = app.placement.origin;
-    layer.set_margin(origin[1], 0, 0, origin[0]);
-    window.commit();
+    child.set_position(origin[0], origin[1]);
+    input.commit();
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::VULKAN,
         ..wgpu::InstanceDescriptor::new_without_display_handle()
@@ -184,21 +209,22 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
     let mut model_region = Vec::new();
     let mut previous = None;
     while !app.closed && !app.restart {
+        let mut commit_input = false;
+        if work != app.placement.work {
+            work = app.placement.work;
+            ensure!(!work.contains(&0), "empty layer work area");
+            work_view.set_destination(work[0] as i32, work[1] as i32);
+            let [w, h] = app.placement.size();
+            viewport.set_destination(w as i32, h as i32);
+            commit_input = true;
+        }
         let desired = Viewport {
-            logical,
+            logical: app.placement.size(),
             scale: app.scale,
         };
         if viewer.viewport() != desired {
             viewer.resize(desired)?;
             app.dirty = true;
-        }
-        if let Some(position) = app.drag.take() {
-            app.placement.drag(position);
-        }
-        if origin != app.placement.origin {
-            origin = app.placement.origin;
-            layer.set_margin(origin[1], 0, 0, origin[0]);
-            window.commit();
         }
         let pose = viewer.scene_mut().pose_mut();
         if let Some([x, y]) = app.gaze.take() {
@@ -216,7 +242,7 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
             }
             app.tick = false;
         }
-        let mut commit = false;
+
         if app.open_catalog {
             desktop.catalog(&mut app, viewer.scene().pose());
             app.open_catalog = false;
@@ -278,20 +304,43 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         if let Some(mask) = viewer.poll_mask()? {
             model_region = mask;
         }
-        let mut bounds = model_region.clone();
-        bounds.extend(app.controls.menu_bounds());
-        if desktop.locked || desktop.hidden {
-            bounds.clear();
+        let bounds = if desktop.locked || desktop.hidden {
+            Vec::new()
+        } else if app.placement.dragging() {
+            // Hyprland can end the grab if a fast move leaves the old alpha mask.
+            vec![[0, 0, work[0] as i32, work[1] as i32]]
+        } else {
+            model_region
+                .iter()
+                .copied()
+                .chain(app.controls.menu_bounds())
+                .map(|[x, y, w, h]| {
+                    [
+                        x + app.placement.origin[0],
+                        y + app.placement.origin[1],
+                        w,
+                        h,
+                    ]
+                })
+                .collect()
+        };
+        if origin != app.placement.origin {
+            origin = app.placement.origin;
+            child.set_position(origin[0], origin[1]);
+            commit_input = true;
         }
         if last_region.as_ref() != Some(&bounds) {
             let region = compositor.create_region(&qh, ());
             for &[x, y, w, h] in &bounds {
                 region.add(x, y, w, h);
             }
-            window.set_input_region(Some(&region));
+            input.set_input_region(Some(&region));
             region.destroy();
             last_region = Some(bounds);
-            commit = true;
+            commit_input = true;
+        }
+        if commit_input {
+            input.commit();
         }
         // One callback at a time. Idle gaps between blinks need time but no GPU work.
         if (!desktop.hidden && viewer.scene().pose().needs_tick()) || viewer.mask_pending() {
@@ -299,14 +348,12 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
                 previous.get_or_insert_with(Instant::now);
                 window.frame(&qh, ());
                 app.pending = true;
-                commit = true;
+                window.commit();
             }
         } else {
             previous = None;
         }
-        if commit {
-            window.commit();
-        }
+
         conn.flush()?;
         if let Some(guard) = queue.prepare_read() {
             let mut events = [
@@ -355,8 +402,13 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
     }
     desktop.zoom = app.controls.steps();
     desktop.pose = Some(viewer.into_pose());
-    layer.destroy();
+    viewport.destroy();
+    child.destroy();
     window.destroy();
+    work_view.destroy();
+    layer.destroy();
+    input.destroy();
+    pixel.destroy();
     conn.flush()?;
     Ok(app.restart)
 }
@@ -371,7 +423,6 @@ struct App {
     configured: bool,
     scale: f32,
     placement: Placement,
-    drag: Option<[f32; 2]>,
     closed: bool,
     dirty: bool,
     tick: bool,
@@ -401,6 +452,11 @@ impl Dispatch<scale::WpFractionalScaleV1, ()> for App {
     }
 }
 
+delegate_noop!(App: ignore wl_shm::WlShm);
+delegate_noop!(App: ignore wl_shm_pool::WlShmPool);
+delegate_noop!(App: ignore wl_buffer::WlBuffer);
+delegate_noop!(App: ignore wl_subcompositor::WlSubcompositor);
+delegate_noop!(App: ignore wl_subsurface::WlSubsurface);
 delegate_noop!(App: ignore wl_compositor::WlCompositor);
 delegate_noop!(App: ignore wl_region::WlRegion);
 delegate_noop!(App: ignore wl_surface::WlSurface);
@@ -478,6 +534,8 @@ impl Dispatch<layer::ZwlrLayerSurfaceV1, ()> for App {
             } => {
                 if !app.configured {
                     app.placement = Placement::initial([width, height]);
+                } else {
+                    app.placement.resize([width, height]);
                 }
                 layer.ack_configure(serial);
                 app.configured = true;
@@ -505,6 +563,7 @@ impl Dispatch<wl_seat::WlSeat, ()> for App {
             if caps.contains(wl_seat::Capability::Pointer) {
                 app.pointer.get_or_insert_with(|| seat.get_pointer(qh, ()));
             } else if let Some(pointer) = app.pointer.take() {
+                app.placement.end();
                 pointer.release();
             }
         }
@@ -542,7 +601,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
         _: &QueueHandle<Self>,
     ) {
         use wl_pointer::{Axis::VerticalScroll, ButtonState::Pressed, Event};
-        let [x, y] = app.position;
+        let [x, y] = app.placement.local(app.position);
         match event {
             Event::Enter {
                 surface_x,
@@ -555,17 +614,19 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
                 ..
             } => {
                 app.position = [surface_x as f32, surface_y as f32];
-                if app.placement.grab.is_some() {
-                    app.drag = Some(app.position);
+                if app.placement.dragging() {
+                    app.placement.drag(app.position);
                     return;
                 }
+                let local = app.placement.local(app.position);
                 if !app.controls.is_open() {
-                    app.gaze = Some(gaze(app.position, app.placement.size()));
+                    app.gaze = Some(gaze(local, app.placement.size()));
                     return;
                 }
-                app.controls.pointer(app.position[0], app.position[1], None);
+                app.controls.pointer(local[0], local[1], None);
             }
             Event::Leave { .. } => {
+                app.placement.end();
                 app.gaze = Some([0., 0.]);
                 return;
             }
@@ -573,7 +634,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
                 button: 0x111,
                 state: WEnum::Value(Pressed),
                 ..
-            } if app.placement.grab.is_none() => {
+            } if !app.placement.dragging() => {
                 app.controls.menu(x, y);
                 app.open_catalog = app.controls.is_open();
             }
@@ -585,12 +646,11 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
                 if app.controls.is_open() {
                     app.controls.pointer(x, y, Some(state == Pressed));
                 } else if state == Pressed {
-                    app.placement.begin([x, y]);
+                    app.placement.begin(app.position);
+                    return;
                 } else {
-                    if let Some(position) = app.drag.take() {
-                        app.placement.drag(position);
-                    }
-                    app.placement.grab = None;
+                    app.placement.end();
+                    return;
                 }
             }
             // Use just axis, never double-count the associated discrete/value120 event.
