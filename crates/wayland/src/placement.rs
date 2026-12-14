@@ -163,10 +163,13 @@ impl Placement {
                 .reduce(|(l, r), (x, end)| (l.min(x), r.max(end)))
         };
         let (left, right) = span(true).or_else(|| span(false))?;
-        let x = if left >= width - right {
-            left - w - GAP
-        } else {
+        // Prefer the right even if the gap has to shrink. Compare free
+        // space only when neither side can fit the panel without overlap.
+        let right_space = width - right;
+        let x = if right_space >= w || right_space >= left {
             right + GAP
+        } else {
+            left - w - GAP
         };
         Some([x.clamp(0, (width - w).max(0)), y])
     }
@@ -354,6 +357,16 @@ mod tests {
     }
 
     #[test]
+    fn panel_prefers_right_when_it_fits_even_if_the_left_has_more_space() {
+        let p = Placement::initial([1280, 900]);
+        let position = |right| p.panel_position(&[[660, 404, right - 660, 300]]).unwrap()[0];
+        assert_eq!(position(920), 936); // 360 free on the right, 660 on the left
+        assert_eq!(position(984), 992); // reduce the gap to eight pixels
+        assert_eq!(position(992), 992); // exact fit
+        assert_eq!(position(993), 356); // only the left fits
+    }
+
+    #[test]
     fn panel_uses_transparent_padding_and_stays_inside_narrow_outputs() {
         let p = Placement::initial([1280, 900]);
         let panel = p.panel_position(&[[972, 404, 196, 300]]);
@@ -364,6 +377,11 @@ mod tests {
         let small = Placement::initial([500, 500]);
         assert_eq!(
             small.panel_position(&[[60, 150, 350, 240]]),
+            Some([212, 54])
+        );
+        assert_eq!(small.panel_position(&[[90, 150, 350, 240]]), Some([0, 54]));
+        assert_eq!(
+            small.panel_position(&[[75, 150, 350, 240]]),
             Some([212, 54])
         );
     }
