@@ -48,7 +48,7 @@ async def main(library, binary):
     await bus.request_name("org.kde.StatusNotifierWatcher")
     config = Path(os.environ["XDG_CONFIG_HOME"]) / "moeland"
     config.mkdir(parents=True)
-    model = next(library.glob("SetA - Model02-01/*.model3.json"))
+    model = next(library.glob("SetA - Model02/*.model3.json"))
     (config / "config.toml").write_text(
         f'library = "{library}"\nmodel = "{model}"\noutput = "HEADLESS-1"\ntray = true\n'
     )
@@ -66,7 +66,7 @@ async def main(library, binary):
         print("initial", status, flush=True)
         assert ctl("refresh") == status["indexed"]
         assert ctl("status")["model"] == str(model)
-        assert ctl("list", "Model02-01")
+        assert ctl("list", "Model02")
         for args in [
             ["output", "does-not-exist"],
             ["set", "unknown", "1"],
@@ -102,14 +102,20 @@ async def main(library, binary):
         sway("create_output")
         await asyncio.sleep(0.3)
         assert len(ctl("outputs")) == 2
-        for character, count in [("Model05", 15), ("Model06", 22)]:
-            name = f"SetD - {character}"
-            matches = ctl("list", character)
+        for name, count in [
+            ("SetD - Model05", 15),
+            ("SetD - Model06", 22),
+            ("SetA - Model02", 10),
+            ("SetA - Model03", 23),
+            ("SetB - Model07", 7),
+            ("SetC - Model08", 5),
+        ]:
+            matches = ctl("list", name)
             assert matches == [f"{name}/{name}.model3.json"], matches
             ctl("load", matches[0])
             choices = [c for c in ctl("commands") if c["kind"] == "outfit"]
             assert len(choices) == count
-            if character == "Model06":
+            if name == "SetD - Model06":
                 assert choices[19]["label"] == "浴衣"
             for index, choice in enumerate(choices):
                 ctl("play", choice["id"])

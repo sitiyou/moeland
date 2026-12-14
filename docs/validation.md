@@ -2,6 +2,12 @@
 
 ## 按人物合并后的模型库
 
+三作的 347 份独立导出合并为 28 个人物。SetA 有 13 人、97 个衣装和姿势组合，SetB 有 9 人、39 个组合，SetC 有 6 人、25 个组合。加上 SetD 的 46 人和 Sample，当前共 75 份清单。75 份均通过 Vulkan 非空首帧和时间步长一致性检查。SetC 的 Model09 仍有原始动作 02y 的 Part 引用警告，Sample 的原始动作警告不变。
+
+隔离双输出 Sway 下运行 `scripts/smoke-desktop.py`，验证 75 项索引，逐项切换Model05、Model06、Model02、Model03、Model07 和 Model08 的 82 个档位，再恢复默认。另在桌面确认两套衣装能原地切换。下方以代号区分不同测试样本。
+
+### 首次合并 SetD
+
 2026-12-14 将第四组模型的拆分版替换为 46 个人物目录，每人一个模型，共 158 套立绘搭配。保留其他 348 份模型。合并后再次运行下方 audit，394 份清单均通过加载、非空首帧和时间一致性检查。以下 921 份清单的记录对应合并前的模型库。
 
 隔离双输出 Sway 中，桌面脚本验证Model05和Model06各只有一份可检索的清单，逐项播放 15 套和 22 套衣装并检查 `ParamOutfit`，再恢复默认。单独在桌面切换Model06的 `outfit/19`，确认浴衣的裙摆和脚部可见。编号随清单里的衣装顺序变化。
@@ -118,7 +124,7 @@ cargo build --locked --bins --example drag-test
 cargo build --release --locked --bins --examples
 ./scripts/package-web.sh
 models="/path/to/models"
-sample="$models/SetA - Model02-01"
+sample="$models/SetA - Model02"
 MOELAND_OUTPUTS=2 scripts/sway-test.sh uv run --no-project --python 3.12 --with dbus-next python scripts/smoke-desktop.py "$models"
 MOELAND_MODE=1920x1440 scripts/sway-test.sh uv run --no-project --with pillow python scripts/smoke-wayland.py "$sample"/*.model3.json
 flags=(--flag=--ozone-platform=wayland --flag=--enable-unsafe-webgpu --flag=--enable-features=Vulkan --flag=--use-angle=vulkan --flag=--disable-vulkan-surface)

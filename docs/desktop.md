@@ -37,7 +37,7 @@ tray = false
 ```bash
 ctl=target/release/moelandctl
 "$ctl" status
-"$ctl" list 'Model02-01'
+"$ctl" list 'Model02'
 "$ctl" load 'Sample/Sample.model3.json'
 "$ctl" commands
 "$ctl" play motion/Idle/0 1
