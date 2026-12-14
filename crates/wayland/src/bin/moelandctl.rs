@@ -5,6 +5,7 @@ fn main() -> anyhow::Result<()> {
             "moelandctl status | commands | parameters | outputs | output NAME
            list [QUERY] | refresh | load MODEL | reload
            play ID [PRIORITY] | stop KIND | set ID VALUE | reset ID
+           interaction SETTING VALUE | bind REACTION ID|default
            pause | resume | hide | show | lock | unlock | restore | quit"
         );
         return Ok(());

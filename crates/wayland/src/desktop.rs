@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::{path::PathBuf, time::Instant};
 
 pub struct Desktop {
+    pub bindings: crate::bindings::Bindings,
     pub recovering: bool,
     pub config: Config,
     pub path: PathBuf,
@@ -27,6 +28,7 @@ pub struct Desktop {
 }
 impl Desktop {
     pub fn new(config: Config, path: PathBuf) -> Result<Self> {
+        config.interaction.validate()?;
         let start = Instant::now();
         let path = path
             .canonicalize()
@@ -42,6 +44,7 @@ impl Desktop {
             "model outside indexed library"
         );
         Ok(Self {
+            bindings: crate::bindings::Bindings::read(Config::directory()?.join("bindings.json"))?,
             recovering: false,
             library,
             path,
@@ -58,6 +61,9 @@ impl Desktop {
             start,
         })
     }
+    pub fn enable(&self, pose: &mut Pose) -> Result<()> {
+        pose.enable_interactions(self.config.interaction, self.start.elapsed().subsec_nanos())
+    }
     pub fn warn(&self, pose: &Pose) {
         for msg in pose.warnings() {
             eprintln!("{}: {msg}", self.path.display())
@@ -66,7 +72,11 @@ impl Desktop {
     pub fn load(&mut self, app: &mut App, viewer: &mut Viewer, path: PathBuf) -> Result<()> {
         let start = Instant::now();
         let assets = ModelFiles::read(&path)?;
-        viewer.replace(assets.data())?;
+        viewer.replace_with(assets.data(), |scene| {
+            self.enable(scene.pose_mut())?;
+            self.bindings.apply(&path, scene.pose_mut())
+        })?;
+        app.touch = Default::default();
         self.path = path;
         self.warn(viewer.scene().pose());
         app.controls.reset_view();
@@ -105,7 +115,8 @@ impl Desktop {
                     json!({"model":self.path,"indexed":self.library.models.len(),"hidden":self.hidden,"locked":self.locked,
                     "paused":pose.paused(),"elapsed":pose.elapsed(),"physics":pose.has_physics(),"warnings":pose.warnings(),"selected":pose.selected(),
                     "output":self.output,"migration":self.migration,"scale":app.scale,"origin":app.origin(),
-                    "menu":menu,"preview":preview,
+                    "menu":menu,"preview":preview,"reaction":pose.interaction(),"contact":pose.contact_zone(),
+                    "interaction":pose.interaction_settings(),"bindings":pose.bindings(),
                     "cursor_units":app.tracking.as_ref().map(|cursor| cursor.units()),
                     "gaze":app.tracking.as_ref().map_or("local", |cursor| cursor.status()),
                     "canvas":app.placement.canvas,"canvas_origin":app.placement.origin,
@@ -152,6 +163,27 @@ impl Desktop {
             ["reload"] => self.load(app, viewer, self.path.clone())?,
             ["commands"] => return Ok(json!(pose.commands())),
             ["parameters"] => return Ok(json!(pose.parameters())),
+            ["interaction", key, value] => {
+                let mut next = self.config.interaction;
+                match key {
+                    "idle" => next.idle = value.parse()?,
+                    "stroke" => next.stroke = value.parse()?,
+                    "drag" => next.drag = value.parse()?,
+                    "touch" => next.touch = value.parse()?,
+                    "gaze" => next.gaze = value.parse()?,
+                    "activity" => next.activity = value.parse()?,
+                    _ => bail!("unknown interaction setting {key}"),
+                }
+                next.validate()?;
+                self.config.interaction = next;
+                self.enable(pose)?;
+                self.catalog(app, pose)?;
+            }
+            ["bind", name, id] => {
+                self.bindings
+                    .save(&self.path, pose, name, (id != "default").then_some(id))?;
+                self.catalog(app, pose)?;
+            }
             ["play", id] => pose.play(id, 1)?,
             ["play", id, priority] => pose.play(id, priority.parse()?)?,
             ["stop", kind] => pose.stop(kind)?,
@@ -239,6 +271,55 @@ impl Desktop {
                 .map(|(_, name)| (name.clone(), vec!["output".into(), name.clone()]))
                 .collect(),
         );
+        let settings = self.config.interaction;
+        let mut options = Vec::new();
+        for (key, title, value) in [
+            ("idle", "自然待机", settings.idle),
+            ("gaze", "视线跟踪", settings.gaze),
+            ("touch", "轻触回应", settings.touch),
+            ("stroke", "摸头互动", settings.stroke),
+            ("drag", "拖动回弹", settings.drag),
+        ] {
+            options.push((
+                format!("{title}    {}", if value { "开" } else { "关" }),
+                vec!["interaction".into(), key.into(), (!value).to_string()],
+            ));
+        }
+        let intensity = ["安静", "自然", "活泼"][settings.activity as usize - 1];
+        options.push((
+            format!("活跃程度    {intensity}"),
+            vec![
+                "interaction".into(),
+                "activity".into(),
+                (settings.activity % 3 + 1).to_string(),
+            ],
+        ));
+        menu.add("互动设置", None, options);
+        let mut events = Vec::new();
+        for (name, title) in [
+            ("happy", "点头顶"),
+            ("shy", "点脸颊"),
+            ("nod", "轻触身体"),
+            ("stroke", "抚摸"),
+            ("curious", "好奇"),
+            ("surprise", "惊讶"),
+            ("annoyed", "生气"),
+            ("greet", "问候"),
+            ("idle", "待机"),
+            ("dizzy", "转圈"),
+        ] {
+            let current = pose.bindings().get(name);
+            let label = pose
+                .commands()
+                .iter()
+                .find(|c| Some(&c.id) == current)
+                .map_or("自动", |c| &c.label);
+            events.push((
+                format!("{title} · {label}"),
+                vec!["assign".into(), name.into(), title.into()],
+            ));
+        }
+        menu.add("自定义互动", None, events);
         app.controls.catalog.reopen(menu);
         Ok(())
     }

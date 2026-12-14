@@ -18,6 +18,34 @@ tray = false
 
 命令行参数优先于 model。配置了 library 时，启动模型也必须在该库的索引中。配置文件可省略。使用 tray 时需要会话 D-Bus 与 StatusNotifierWatcher。托盘左键恢复显示、解除穿透并将越界的画布移回屏幕，菜单也能操作播放和可见性。字体默认通过 fc-match 选取，指定文件时使用第一张字体。启动检查中文菜单与日文样例的字形。配置、索引或加载错误会显示原因。
 
+## 互动设置
+
+可在配置文件末尾写入默认值。菜单「更多 → 互动设置」和 `moelandctl interaction` 改变本次进程中的设置，切换模型后仍生效。
+
+```toml
+[interaction]
+idle = true
+touch = true
+stroke = true
+drag = true
+gaze = true
+activity = 2 # 1 安静，2 自然，3 活泼
+```
+
+关闭拖动回弹仍能移动角色。关闭视线跟踪会停止输出光标会话。菜单展开或手动动作播放期间不会触发新的互动。若手动选择了循环动作，可以在「动作」页点「恢复默认」结束它。
+
+「更多 → 自定义互动」中先选事件，再悬停预览动作或表情，单击保存。选「恢复自动」删除该项绑定。绑定保存在配置目录的 `bindings.json`，按模型清单的真实路径区分。动作 ID 取决于清单的分组与顺序。替换同名模型后如遇无效绑定，错误会指明文件、事件与命令，请删除对应项或重新指定。
+
+```bash
+moelandctl interaction activity 1
+moelandctl commands
+moelandctl bind happy expression/0
+moelandctl bind happy default
+moelandctl status
+```
+
+事件名有 `happy`（点头顶）、`shy`（点脸颊）、`nod`（点身体）、`stroke`（抚摸）、`curious`（好奇）、`surprise`（惊讶）、`annoyed`（生气）、`greet`（问候）、`idle`（待机）、`dizzy`（转圈）。状态中的 `contact` 是当前悬停区域，`reaction` 是临时回应，`selected` 只记录手动选择。
+
 ## 缩放、拖动与点击穿透
 
 菜单关闭时滚轮缩放，菜单展开时滚轮浏览列表。滚轮缩放和面板底部的加减按钮使用相同档位，点百分比恢复 100%。每档放大约 10%，最高 10 倍。达到上限后反向一格立即缩小。放大以角色画布中心为基准，默认贴边时向屏幕内扩展。若已手动拖出边界，缩放时允许在对应方向继续越界。画布超过屏幕时，可以拖动查看其他部位。缩小到 100% 以下时只调整镜头。菜单保持原有字号。
@@ -38,7 +66,7 @@ tray = false
 
 ### 视线跟踪
 
-默认使用 [Wayland 光标会话](https://wayland.app/protocols/ext-image-copy-capture-v1#ext_image_copy_capture_cursor_session_v1) 的 `position` 事件跟踪当前输出。鼠标移到透明区域后，角色仍会转头。此会话只用于视线，点击、拖动和菜单使用普通 `wl_pointer` 事件。Moeland 不请求屏幕或光标的图像帧，也不查询合成器 IPC。开启点击穿透后视线仍可跟踪，隐藏角色时停止光标会话。
+默认使用 [Wayland 光标会话](https://wayland.app/protocols/ext-image-copy-capture-v1#ext_image_copy_capture_cursor_session_v1) 的 `position` 事件跟踪当前输出。鼠标移到透明区域后，角色仍会转头。视线和绕圈手势使用这些坐标，点击、拖动和菜单使用普通 `wl_pointer` 事件。Moeland 不请求屏幕或光标的图像帧，也不查询合成器 IPC。开启点击穿透后视线仍可跟踪，隐藏角色时停止光标会话。
 
 打开菜单、悬停预览和选中表情后，视线仍会跟随指针。鼠标移到角色画布中心时，角色恢复表情设定的视线、头部和身体朝向。向两侧移动时，转动幅度取决于该方向剩余的活动范围。闭眼表情不会被自动眨眼强制睁开。拖动标题栏时仍可跟踪，拖动角色期间暂时保留视线，暂停后主画面保持静止，手动锁定的参数始终优先。
 

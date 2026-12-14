@@ -495,6 +495,62 @@ impl Playback {
                 .is_some_and(|i| self.expression.age <= self.clips[i].fade_in as f64)
             || self.exclusive.iter().any(|g| g.age < g.fade)
     }
+    pub fn manual_motion(&self) -> bool {
+        self.motion.selected.is_some() || self.motion.age < self.motion.release as f64
+    }
+
+    // Reactions sample a single pass of a shared clip, including authored loops.
+    // Only drive the face and body. Never change outfit, opacity or stage position.
+    pub fn react(
+        &self,
+        index: usize,
+        time: f32,
+        weight: f32,
+        params: &[Parameter],
+        values: &mut [f32],
+        smile_only: bool,
+    ) {
+        let mut apply = |i: usize, op: Blend, value: f32| {
+            let Some(p) = params.get(i) else { return };
+            let id = p.id.as_str();
+            if smile_only && !matches!(id, "ParamMouthType" | "ParamMouthForm" | "ParamBrowType") {
+                return;
+            }
+            let gaze = matches!(id, "ParamEyeBallX" | "ParamEyeBallY");
+            if ![
+                "ParamAngle",
+                "ParamBodyAngle",
+                "ParamEye",
+                "ParamBrow",
+                "ParamMouth",
+                "ParamCheek",
+                "ParamBreath",
+                "Param_face_",
+            ]
+            .iter()
+            .any(|prefix| id.starts_with(prefix))
+                && id != "Param_act_sp"
+            {
+                return;
+            }
+            let [a, b] = transform(op, value);
+            let w = if gaze { weight * 0.38 } else { weight };
+            values[i] = mix(values[i], values[i] * a + b, w);
+        };
+        match &self.clips[index].content {
+            Content::Motion(channels) => {
+                for c in channels {
+                    apply(c.index, c.blend, c.track.sample(time))
+                }
+            }
+            Content::Expression(ops) => {
+                for &(i, op, v) in ops {
+                    apply(i, op, v)
+                }
+            }
+            Content::Outfit(..) => unreachable!(),
+        }
+    }
     pub fn animate(&mut self, values: &mut [f32], dt: f32) {
         self.dirty = false;
         self.motion

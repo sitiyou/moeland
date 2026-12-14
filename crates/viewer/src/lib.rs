@@ -158,8 +158,18 @@ impl<'a> Viewer<'a> {
     }
 
     pub fn replace(&mut self, data: ModelData<'_>) -> Result<()> {
+        self.replace_with(data, |_| Ok(()))
+    }
+
+    /// Commit the new scene only after validating model-specific host settings.
+    pub fn replace_with(
+        &mut self,
+        data: ModelData<'_>,
+        configure: impl FnOnce(&mut Scene) -> Result<()>,
+    ) -> Result<()> {
         self.check_device()?;
-        let scene = Scene::new(&self.device, &self.queue, data)?;
+        let mut scene = Scene::new(&self.device, &self.queue, data)?;
+        configure(&mut scene)?;
         self.scene = scene;
         Ok(())
     }

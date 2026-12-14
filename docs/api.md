@@ -91,7 +91,7 @@ player.free();
 
 ## 模型资源与播放
 
-`companions(manifestBytes)` 返回去重、排序后的 physics3、motion3、exp3、pose3 引用。Rust 的 ModelData.bundle 接收以清单为首项、后续按该顺序排列的字节数组。JS 的 create 第五个参数和 replace 第三个参数接受同样的数组。仅使用 MOC 和贴图时省略此项。缺文件、格式错误、非法路径、非法物理顶点或不支持的物理通道会拒绝载入。未绑定的动作或表情目标通过 warnings() 报告。
+`companions(manifestBytes)` 返回去重、排序后的 physics3、motion3、exp3、pose3 和可选的 MoelandInteraction 引用。Rust 的 ModelData.bundle 接收以清单为首项、后续按该顺序排列的字节数组。JS 的 create 第五个参数和 replace 第三个参数接受同样的数组。仅使用 MOC 和贴图时省略此项。缺文件、格式错误、非法路径、非法物理顶点或不支持的物理通道会拒绝载入。未绑定的动作或表情目标通过 warnings() 报告。
 
 ```js
 const { moc, textures, bundle } = await readModel(files);
@@ -103,6 +103,26 @@ player.stop("motion");
 ```
 
 - 命令 ID 按清单组和索引生成，作用域为同一清单。motion/Emote/0、expression/0、outfit/0 分别选择一个动作、表情、衣装。播放优先级为无符号整数，同层低优先级请求返回错误，等优先级允许中断。动作重播从头开始，表情重复选择保持当前混合。stop 接受 motion、expression 和 outfit。
-- 时间按 1/120 秒累计采样，处理顺序为跟踪和周期动画、动作、表情和衣装、物理、手动锁定。锁定参数也参与物理输入。parameters() 的 layers 记录各层处理后的值。网页「演出」面板可查看。只播放清单提供的动画数据，未实现语音或游戏脚本。
+- 时间按 1/120 秒累计采样，处理顺序为跟踪和周期动画、动作、表情和衣装、临时互动、物理、手动锁定。锁定参数也参与物理输入。parameters() 的 layers 记录各层处理后的值。网页「演出」面板可查看。互动可使用已有动作或按参数生成。未实现语音或游戏脚本。
 - 动作支持线性、三次贝塞尔、阶梯与反向阶梯，按曲线、清单、文件、默认 0.2 秒的顺序选择过渡时长。循环遵循 Meta.Loop。表情支持 Add、Multiply、Overwrite。静态表情对眼球、头部和身体 X/Y 的 Overwrite 值作为视线回正时的姿势。跟踪从这个值向当前方向的参数边界插值，然后按原有的淡入权重混合。眼睛开合的正值也参与自动眨眼。Add 和 Multiply 已作用于实时值，只计算一次。动作曲线仍按原有规则采样。互斥部件采用先隐后显的近似过渡，Link 同步。衣装直接选取整数档位，避免从 0 切到 3 时经过中间服装。
 - 物理采用 Ayagami compatible 模式，输入支持 X、Angle，输出支持 Angle。参数执行结果、误差和缺失绑定见[验证记录](validation.md)。
+
+## 互动接口
+
+桌面和网页示例默认开启。独立嵌入时用 Rust 的 `Pose::enable_interactions` 或下列 JS 接口显式开启。以同一个种子和相同的输入序列可复现行为。调参台不启用。
+
+```js
+player.enableInteractions({ activity: 2, idle: true, touch: true,
+  stroke: true, drag: true, gaze: true }, 42);
+player.lookAtPixel(x, y);
+player.contact("hover", x, y);
+player.contact("tap", x, y);
+player.bindReaction("happy", "expression/0");
+player.bindReaction("happy");
+```
+
+- 坐标以画布左上角为原点，单位为 CSS 像素。`press` 用于按下时检查命中，`hover` 表示无按键移动。移动超过阈值后传入 `contact("drag", dx, dy)`，这里使用增量。未拖动时松开触发 `tap`。结束手势发送 `release`，离开画布发送 `leave`。调用 `resetPosition()` 居中。自定义菜单打开或关闭时调用 `interactionPanel(open)`，每次操作后按需唤醒时钟并重绘。
+- `reaction` 表示临时回应，`parameters()` 增加 `layers.interaction`。切换网页模型时重设绑定，网页示例不将绑定写入磁盘。
+- `FileReferences.MoelandInteraction` 引用 JSON 对象。`labels` 将命令 ID 映射到原始名称或中日双语标签。`reactions` 将[事件名](desktop.md#互动设置)映射到非空的动作或表情 ID 数组。`eyes` 列出参与眼部定位的参数 ID。文件一经声明就必须提供，路径与其他资源采用相同的校验。无声明时支持原生头、脸、身体命中区和对应 Tap 动作组，也可直接用参数产生回应。
+- 优先使用已声明的命中网格，其余位置按当前姿势的眼部网格估算头顶与脸颊。无可用眼部网格时按完整可见网格的比例估计。桌面先经过透明度输入区域，网页使用三角形，纹理透明边缘可能有误差。
+- 临时回应只驱动脸部、头部、身体等相关参数，避免舞台平移、衣装和部件开关。普通回应最长 3 秒，待机片段最长 6 秒，循环片段也只采样一次。绑定完整长动作时只会看到其中一段。手动演出仍可完整播放。

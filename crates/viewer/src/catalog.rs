@@ -13,6 +13,7 @@ const DELAY: Duration = Duration::from_millis(180);
 #[derive(Default)]
 pub struct Catalog {
     groups: Vec<Group>,
+    assigning: Option<Group>,
     active: usize,
     pending: Option<Vec<String>>,
     selected: Vec<String>,
@@ -106,7 +107,7 @@ impl Catalog {
             }
         }
         if let Some(old) = self.groups.get(self.active)
-            && old.tab()
+            && (old.tab() || matches!(old.title.as_str(), "互动设置" | "自定义互动"))
             && let Some(index) = next.groups.iter().position(|g| g.title == old.title)
         {
             next.active = index;
@@ -115,10 +116,37 @@ impl Catalog {
     }
 
     pub fn take(&mut self) -> Option<Vec<String>> {
-        self.pending.take()
+        let cmd = self.pending.take()?;
+        if cmd[0] == "assign" {
+            let entries = self
+                .groups
+                .iter()
+                .filter(|g| matches!(g.kind, Some("motion" | "expression")))
+                .flat_map(|g| g.entries.iter())
+                .map(|(label, entry)| {
+                    (
+                        label.clone(),
+                        vec!["bind".into(), cmd[1].clone(), entry[1].clone()],
+                    )
+                })
+                .collect();
+            self.assigning = Some(Group {
+                title: cmd[2].clone(),
+                kind: Some("binding"),
+                entries,
+                row: 0,
+                current_model: None,
+            });
+            self.repaint = true;
+            self.hover = None;
+            self.blocked = None;
+            return None;
+        }
+        Some(cmd)
     }
 
     pub fn home(&mut self) {
+        self.assigning = None;
         self.hover = None;
         self.blocked = None;
         self.error = None;
@@ -150,12 +178,13 @@ impl Catalog {
         if since.elapsed() < DELAY {
             return None;
         }
-        self.groups
-            .get(self.active)?
+        self.assigning
+            .as_ref()
+            .or_else(|| self.groups.get(self.active))?
             .entries
             .get(i)?
             .1
-            .get(1)
+            .last()
             .map(String::as_str)
     }
 
@@ -163,7 +192,11 @@ impl Catalog {
         if self.is_empty() {
             return false;
         }
-        if let Some(g) = self.groups.get_mut(self.active) {
+        if let Some(g) = self
+            .assigning
+            .as_mut()
+            .or_else(|| self.groups.get_mut(self.active))
+        {
             let amount = if g.tab() { 1 } else { 3 };
             g.row = if up {
                 g.row.saturating_sub(amount)
@@ -171,7 +204,9 @@ impl Catalog {
                 (g.row + amount).min(g.max_row())
             };
         }
-        self.home();
+        self.hover = None;
+        self.blocked = None;
+        self.error = None;
         true
     }
 
@@ -247,7 +282,11 @@ impl Catalog {
             }
         }
         let mut hover = None;
-        if let Some(group) = self.groups.get(self.active) {
+        if let Some(group) = self
+            .assigning
+            .as_ref()
+            .or_else(|| self.groups.get(self.active))
+        {
             let n = group.entries.len();
             let cols = group.columns();
             let max_row = group.max_row();
@@ -341,6 +380,8 @@ impl Catalog {
                 }
             } else if models {
                 "悬停看全身 · 点击切换".to_owned()
+            } else if kind == Some("binding") {
+                format!("{} · 选择回应", group.title)
             } else if kind.is_some() {
                 "悬停预览 · 点击应用".to_owned()
             } else {
@@ -352,7 +393,13 @@ impl Catalog {
                 13.,
                 MUTED,
             );
-            if let Some(kind) = kind {
+            if kind == Some("binding") {
+                if button(20, rect(194., 83., 80., 28.), "恢复自动", false).0
+                    && let Some((_, cmd)) = group.entries.first()
+                {
+                    self.pending = Some(vec!["bind".into(), cmd[1].clone(), "default".into()]);
+                }
+            } else if let Some(kind) = kind {
                 if button(20, rect(194., 83., 80., 28.), "恢复默认", false).0 {
                     self.pending = Some(vec!["stop".into(), kind.into()]);
                     self.error = None;
@@ -368,7 +415,10 @@ impl Catalog {
                 hover = None;
             }
             if row != group.row {
-                self.groups[self.active].row = row;
+                self.assigning
+                    .as_mut()
+                    .unwrap_or(&mut self.groups[self.active])
+                    .row = row;
                 self.repaint = true;
                 hover = None;
             }

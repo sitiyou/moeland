@@ -35,6 +35,8 @@ function tick(now) {
     const dt = previous === undefined ? 0 : (now - previous) / 1000;
     previous = now;
     if (viewer.advance(dt)) viewer.draw();
+    const reaction = viewer.reaction ?? "";
+    if (canvas.dataset.reaction !== reaction) canvas.dataset.reaction = reaction;
     inspect(now);
     if (motionSelected) syncChoices();
     wake();
@@ -95,6 +97,7 @@ async function load(files) {
     viewer = result.player;
     clearTimeout(hoverTimer);
     setupPanel();
+    setupInteractions();
     resize();
     byId("welcome").hidden = true;
     byId("tools").hidden = false;
@@ -146,14 +149,46 @@ stage.addEventListener("pointermove", e => {
   if (!viewer) return;
   const rect = canvas.getBoundingClientRect();
   if (!rect.width || !rect.height) return;
-  const unit = v => Math.max(-1, Math.min(1, v));
-  gaze(unit(2 * (e.clientX - rect.left) / rect.width - 1),
-       unit(1 - 2 * (e.clientY - rect.top) / rect.height));
+  if (press?.moved) return;
+  try {
+    viewer.lookAtPixel(e.clientX - rect.left, e.clientY - rect.top);
+    wake();
+  } catch (error) { report(error); }
 });
 
-for (const type of ["pointermove", "pointerdown", "pointerup"]) {
+let press;
+for (const type of ["pointermove", "pointerdown", "pointerup", "pointercancel", "pointerleave", "lostpointercapture"]) {
   bind(canvas, type, e => {
-    if (!viewer.menuOpen || (e.button !== 0 && type !== "pointermove")) return false;
+    if (!e.isPrimary) return false;
+    if (!viewer.menuOpen) {
+      const x = e.offsetX, y = e.offsetY;
+      if (type === "pointerdown" && e.button === 0 && viewer.contact("press", x, y)) {
+        canvas.setPointerCapture(e.pointerId);
+        press = { x, y, moved: false };
+      } else if (type === "pointermove" && press) {
+        const dx = x - press.x, dy = y - press.y;
+        if (!press.moved && Math.hypot(dx, dy) <= 4) return false;
+        press = { x, y, moved: true };
+        viewer.contact("drag", dx, dy);
+        return true;
+      } else if (type === "pointermove" && !e.buttons) {
+        viewer.contact("hover", x, y);
+      } else if (type === "pointerup" && e.button === 0 && press) {
+        if (!press.moved) viewer.contact("tap", press.x, press.y);
+        viewer.contact("release", x, y);
+        press = undefined;
+      } else if (type === "pointercancel" || type === "lostpointercapture" || type === "pointerleave") {
+        if (!press || type !== "pointerleave") {
+          viewer.contact(press ? "release" : "leave", x, y);
+          press = undefined;
+        }
+      }
+      wake();
+      return false;
+    }
+    press = undefined;
+    if (!["pointermove","pointerdown","pointerup"].includes(type) ||
+        (e.button !== 0 && type !== "pointermove")) return false;
     if (type === "pointerdown") canvas.setPointerCapture(e.pointerId);
     viewer.pointer(e.offsetX, e.offsetY, type === "pointermove" ? undefined : type === "pointerdown");
   });
@@ -175,10 +210,10 @@ function inspect(now = Infinity) {
   sampledAt = performance.now();
   const p = viewer.parameters().find(p => p.id === byId("inspect").value);
   if (!p) return;
-  const { tracking, motion, expression, physics } = p.layers;
+  const { tracking, motion, expression, interaction, physics } = p.layers;
   byId("layers").replaceChildren(...[
     ["默认", p.default], ["视线与自动", tracking], ["动作", motion],
-    ["表情与衣装", expression], ["物理", physics], ["最终", p.value],
+    ["表情与衣装", expression], ["互动", interaction], ["物理", physics], ["最终", p.value],
   ].map(([label, value]) => {
     const line = document.createElement("div");
     const number = document.createElement("b");
@@ -293,8 +328,48 @@ byId("inspect").closest("details").ontoggle = () => inspect();
 byId("studio").onclick = () => {
   const panel = byId("panel");
   panel.hidden = !panel.hidden;
+  viewer.interactionPanel(!panel.hidden);
   if (panel.hidden) cancelPreview();
   else syncChoices();
   byId("studio").setAttribute("aria-expanded", String(!panel.hidden));
   inspect();
 };
+
+function setupInteractions() {
+  press = undefined;
+  const options = byId("behaviors");
+  const activity = byId("activity");
+  const event = byId("event");
+  const response = byId("response");
+  const bindings = new Map();
+  const apply = () => {
+    const settings = { activity: Number(activity.value) };
+    for (const input of options.querySelectorAll("input")) settings[input.name] = input.checked;
+    viewer.enableInteractions(settings, crypto.getRandomValues(new Uint32Array(1))[0]);
+    wake();
+  };
+  if (!options.childElementCount) {
+    for (const [key,title] of Object.entries({idle:"自然待机",gaze:"视线跟踪",touch:"轻触回应",stroke:"摸头互动",drag:"拖动回弹"})) {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = true;
+      input.name = key;
+      label.append(title, input);
+      options.append(label);
+    }
+  }
+  options.onchange = activity.onchange = () => { try { apply(); } catch (e) { report(e); } };
+  event.replaceChildren(...Object.entries({happy:"点头顶",shy:"点脸颊",nod:"轻触身体",stroke:"抚摸",curious:"好奇",surprise:"惊讶",annoyed:"生气",greet:"问候",idle:"待机",dizzy:"转圈"}).map(([k,v])=>new Option(v,k)));
+  response.replaceChildren(new Option("自动",""), ...viewer.commands().filter(c=>c.kind!=="outfit").map(c=>new Option(c.label,c.id)));
+  event.onchange = () => { response.value = bindings.get(event.value) ?? ""; };
+  response.onchange = () => {
+    try {
+      viewer.bindReaction(event.value,response.value || undefined);
+      bindings.set(event.value,response.value);
+    } catch(e) { report(e); }
+  };
+  byId("recenter").onclick = () => { try { viewer.resetPosition(); draw(); } catch(e) { report(e); } };
+  viewer.interactionPanel(!byId("panel").hidden);
+  apply();
+}

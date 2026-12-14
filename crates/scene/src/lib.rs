@@ -1,6 +1,9 @@
 #![recursion_limit = "256"]
 //! Ayagami renderer with no windowing, UI, filesystem or scheduling dependencies of its own.
 mod assets;
+mod hit;
+mod interaction;
+pub use interaction::{Contact, InteractionSettings, REACTIONS, Zone};
 mod motion;
 mod physics;
 mod playback;
@@ -64,6 +67,7 @@ impl Camera {
 pub struct Scene {
     renderer: ModelRenderer<ParsedModel, Arc<ParsedModel>>,
     canvas: CanvasProperties,
+    hits: hit::Hits,
     model: Arc<ParsedModel>,
     pose: Pose,
     preview: Option<(String, Pose)>,
@@ -104,7 +108,9 @@ impl Scene {
         let model = Arc::new(model);
         renderer.load_model(model.clone(), &textures)?;
 
+        let hits = hit::Hits::new(&model, &pose.behavior)?;
         Ok(Self {
+            hits,
             pose,
             preview: None,
             renderer,
@@ -149,6 +155,7 @@ impl Scene {
         }
         if let Some(id) = id {
             let mut pose = self.pose.clone();
+            pose.block_interactions(true);
             pose.set_paused(false);
             pose.play(id, 1)?;
             pose.invalidate();

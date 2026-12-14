@@ -2,7 +2,7 @@
 #![cfg(target_arch = "wasm32")]
 
 use js_sys::Uint8Array;
-use moeland_scene::ModelData;
+use moeland_scene::{Camera, Contact, InteractionSettings, ModelData};
 use moeland_viewer::{Capabilities, Controls, Viewer, Viewport};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
@@ -30,7 +30,7 @@ export interface Parameter {
     default: number;
     value: number;
     pinned: boolean;
-    layers: { tracking: number; motion: number; expression: number; physics: number };
+    layers: { tracking: number; motion: number; expression: number; interaction: number; physics: number };
 }
 export interface Command {
     id:string;
@@ -46,6 +46,8 @@ pub struct Moeland {
     viewer: Viewer<'static>,
     controls: Controls,
     builtin_menu: bool,
+    pan: [f32; 2],
+    panel: bool,
 }
 
 #[wasm_bindgen]
@@ -85,6 +87,8 @@ impl Moeland {
         Ok(Self {
             viewer,
             controls: Controls::default(),
+            pan: [0.; 2],
+            panel: false,
             builtin_menu,
         })
     }
@@ -114,6 +118,7 @@ impl Moeland {
             })
             .map_err(error)?;
         self.controls.reset_view();
+        self.pan = [0.; 2];
         Ok(())
     }
 
@@ -121,7 +126,11 @@ impl Moeland {
     pub fn model_point(&self, x: f32, y: f32) -> Vec<f32> {
         self.viewer
             .scene()
-            .model_point(self.viewer.viewport().logical, self.controls.zoom(), [x, y])
+            .model_point(
+                self.viewer.viewport().logical,
+                self.controls.zoom(),
+                self.local(x, y),
+            )
             .to_vec()
     }
 
@@ -208,6 +217,15 @@ impl Moeland {
         self.viewer.scene().pose().elapsed()
     }
 
+    #[wasm_bindgen(js_name=lookAtPixel)]
+    pub fn look_at_pixel(&mut self, x: f32, y: f32) -> Result<(), JsError> {
+        let size = self.viewer.viewport().logical;
+        let [x, y] = self.local(x, y);
+        self.look_at(
+            (2. * x / size[0] as f32 - 1.).clamp(-1., 1.),
+            (1. - 2. * y / size[1] as f32).clamp(-1., 1.),
+        )
+    }
     #[wasm_bindgen(js_name = lookAt)]
     pub fn look_at(&mut self, x: f32, y: f32) -> Result<(), JsError> {
         self.viewer.scene_mut().look_at(x, y).map_err(error)
@@ -233,8 +251,82 @@ impl Moeland {
         self.viewer.check_device().map_err(error)
     }
 
+    #[wasm_bindgen(js_name=enableInteractions)]
+    pub fn enable_interactions(&mut self, settings: JsValue, seed: u32) -> Result<(), JsError> {
+        let settings: InteractionSettings = serde_wasm_bindgen::from_value(settings)?;
+        self.viewer
+            .scene_mut()
+            .pose_mut()
+            .enable_interactions(settings, seed)
+            .map_err(error)
+    }
+    #[wasm_bindgen(js_name=bindReaction)]
+    pub fn bind_reaction(&mut self, name: &str, id: Option<String>) -> Result<(), JsError> {
+        self.viewer
+            .scene_mut()
+            .pose_mut()
+            .bind(name, id.as_deref())
+            .map_err(error)
+    }
+    #[wasm_bindgen(getter)]
+    pub fn reaction(&self) -> Option<String> {
+        self.viewer.scene().pose().interaction().map(str::to_owned)
+    }
+    #[wasm_bindgen(js_name=interactionPanel)]
+    pub fn interaction_panel(&mut self, open: bool) {
+        self.panel = open;
+        self.sync_block();
+    }
+    #[wasm_bindgen(js_name=resetPosition)]
+    pub fn reset_position(&mut self) {
+        self.pan = [0.; 2];
+    }
+    /// Coordinates in CSS pixels. For drag, supply a displacement.
+    pub fn contact(&mut self, action: &str, x: f32, y: f32) -> Result<bool, JsError> {
+        if !x.is_finite() || !y.is_finite() {
+            return Err(JsError::new("invalid contact coordinates"));
+        }
+        let p = self.local(x, y);
+        let size = self.viewer.viewport().logical;
+        let scene = self.viewer.scene_mut();
+        if self.panel || self.controls.is_open() {
+            return Ok(false);
+        }
+        let event = match action {
+            "leave" => Contact::Leave,
+            "release" => Contact::Release,
+            "drag" => {
+                for (i, d) in [x, y].into_iter().enumerate() {
+                    self.pan[i] = (self.pan[i] + d / size[i] as f32).clamp(-0.46, 0.46);
+                }
+                Contact::Drag([x, y])
+            }
+            "hover" | "tap" | "press" => {
+                let Some((zone, width)) = scene.contact_at(size, self.controls.zoom(), p) else {
+                    scene.pose_mut().contact(Contact::Leave).map_err(error)?;
+                    return Ok(false);
+                };
+                match action {
+                    "tap" => Contact::Tap(zone),
+                    "hover" => Contact::Hover(zone, p, width),
+                    _ => Contact::Leave,
+                }
+            }
+            _ => return Err(JsError::new("unknown contact action")),
+        };
+        scene.pose_mut().contact(event).map_err(error)?;
+        Ok(true)
+    }
     pub fn draw(&mut self) -> Result<(), JsError> {
-        self.viewer.draw(&mut self.controls).map_err(error)
+        let camera = Camera {
+            offset: self.pan,
+            ..Camera::centered(self.controls.zoom())
+        };
+        self.viewer
+            .draw_with_camera(&mut self.controls, Some(camera))
+            .map_err(error)?;
+        self.sync_block();
+        Ok(())
     }
 
     #[wasm_bindgen(getter)]
@@ -251,6 +343,7 @@ impl Moeland {
             return Err(JsError::new("built-in menu disabled"));
         }
         self.controls.menu(x, y);
+        self.sync_block();
         Ok(())
     }
 
@@ -261,5 +354,18 @@ impl Moeland {
 
     pub fn pointer(&mut self, x: f32, y: f32, pressed: Option<bool>) {
         self.controls.pointer(x, y, pressed);
+    }
+}
+
+impl Moeland {
+    fn local(&self, x: f32, y: f32) -> [f32; 2] {
+        let size = self.viewer.viewport().logical;
+        [0, 1].map(|i| [x, y][i] - self.pan[i] * size[i] as f32)
+    }
+    fn sync_block(&mut self) {
+        self.viewer
+            .scene_mut()
+            .pose_mut()
+            .block_interactions(self.panel || self.controls.is_open());
     }
 }

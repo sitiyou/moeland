@@ -9,6 +9,7 @@ use std::{
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
+    pub interaction: moeland_scene::InteractionSettings,
     pub model: Option<PathBuf>,
     pub library: Option<PathBuf>,
     pub output: Option<String>,
@@ -20,12 +21,15 @@ pub struct Config {
     pub font: Option<PathBuf>,
 }
 impl Config {
-    pub fn read() -> Result<Self> {
+    pub fn directory() -> Result<PathBuf> {
         let base = match env::var_os("XDG_CONFIG_HOME") {
             Some(dir) => PathBuf::from(dir),
             None => PathBuf::from(env::var_os("HOME").context("HOME required")?).join(".config"),
         };
-        let path = base.join("moeland/config.toml");
+        Ok(base.join("moeland"))
+    }
+    pub fn read() -> Result<Self> {
+        let path = Self::directory()?.join("config.toml");
         if !path.try_exists()? {
             return Ok(Self::default());
         }

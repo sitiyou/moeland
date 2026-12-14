@@ -29,6 +29,8 @@ pub(crate) struct Manifest {
     pub waifuland: Wardrobe,
     #[serde(default)]
     pub groups: Vec<Group>,
+    #[serde(default)]
+    pub hit_areas: Vec<crate::interaction::Area>,
     version: u32,
     pub file_references: References,
 }
@@ -36,6 +38,7 @@ pub(crate) struct Manifest {
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub(crate) struct References {
+    pub moeland_interaction: Option<String>,
     pub physics: Option<String>,
     pub pose: Option<String>,
     #[serde(default)]
@@ -70,6 +73,7 @@ impl Manifest {
         for p in std::iter::once(&mut r.moc)
             .chain(&mut r.textures)
             .chain(&mut r.physics)
+            .chain(&mut r.moeland_interaction)
             .chain(&mut r.pose)
             .chain(
                 r.motions
@@ -89,6 +93,7 @@ impl Manifest {
             .physics
             .iter()
             .chain(&r.pose)
+            .chain(&r.moeland_interaction)
             .chain(
                 r.motions
                     .values()

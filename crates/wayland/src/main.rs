@@ -1,10 +1,12 @@
 #![recursion_limit = "256"]
+mod bindings;
 mod crop;
 mod cursor;
 mod desktop;
 mod library;
 mod placement;
 mod thumbnails;
+mod touch;
 mod tracking;
 mod tray;
 use anyhow::{Context, Result, ensure};
@@ -215,6 +217,10 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
             .pose_mut()
             .set_paused(desktop.config.paused);
     }
+    desktop.enable(viewer.scene_mut().pose_mut())?;
+    desktop
+        .bindings
+        .apply(&desktop.path, viewer.scene_mut().pose_mut())?;
     desktop.warn(viewer.scene().pose());
     desktop.font(&app)?;
 
@@ -271,8 +277,9 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
             }
             app.dirty = true;
         }
-        app.update_tracking(desktop.hidden, &qh);
+        app.update_tracking(desktop.hidden || !desktop.config.interaction.gaze, &qh);
         let scene = viewer.scene_mut();
+        app.interact(scene, desktop.hidden || desktop.locked)?;
         let preview = app.controls.catalog.preview_id();
         match scene.preview(preview) {
             Ok(changed) => app.dirty |= changed,
@@ -368,7 +375,10 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
             }
             app.dirty = false;
             if let Some(command) = app.controls.catalog.take() {
-                let keep_open = matches!(command[0].as_str(), "play" | "stop");
+                let keep_open = matches!(
+                    command[0].as_str(),
+                    "play" | "stop" | "interaction" | "bind"
+                );
                 let result = match command[0].as_str() {
                     "play" => viewer.scene_mut().choose(&command[1]),
                     "stop" => viewer.scene_mut().clear_choice(&command[1]),
@@ -567,6 +577,7 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
 struct App {
     outputs: std::collections::BTreeMap<u32, (wl_output::WlOutput, String)>,
     open_catalog: bool,
+    touch: touch::Touch,
     thumbnails: thumbnails::Thumbnails,
     input_region: Vec<[i32; 4]>,
     active: u32,
@@ -611,6 +622,7 @@ impl App {
     }
 
     fn pointer_left(&mut self) {
+        self.touch.leave();
         self.placement.end();
         // Losing pointer focus ends interaction, not output tracking.
         self.dirty |= self.controls.pointer_gone();
@@ -844,13 +856,21 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
                 surface_y,
                 ..
             } => {
+                let prev = app.position;
                 app.position = [surface_x as f32, surface_y as f32];
                 if app.placement.dragging() {
+                    if app.placement.dragging_model() && !app.touch.motion(app.position, prev) {
+                        return;
+                    }
                     app.placement.drag(app.position);
                     app.dirty |= app.controls.is_open();
                     if app.placement.dragging_model() {
                         return;
                     }
+                }
+                if !app.controls.is_open() {
+                    app.touch
+                        .hover(Placement::local(app.placement.origin, app.position));
                 }
                 // A menu consumes clicks, but movement is still a gaze target.
                 app.gaze = Some(gaze(
@@ -890,7 +910,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
                 // pointer ends over a card or the panel moves under it.
                 if state == Pressed {
                     match app.hit() {
-                        Hit::Model => app.placement.begin(app.position),
+                        Hit::Model => {
+                            app.touch.begin(app.position);
+                            app.placement.begin(app.position);
+                        }
                         Hit::Title => app.placement.begin_title(app.position),
                         Hit::Control => app.controls.pointer(x, y, Some(true)),
                     }
@@ -898,6 +921,9 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
                         app.controls.pointer_gone();
                     }
                 } else if app.placement.dragging() {
+                    if app.placement.dragging_model() {
+                        app.touch.release(app.placement.origin);
+                    }
                     app.placement.release(time);
                     app.sync_menu_pointer();
                 } else {

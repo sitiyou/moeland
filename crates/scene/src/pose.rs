@@ -1,14 +1,20 @@
 use crate::{Command, assets::Manifest, physics::Rig, playback::Playback};
+use crate::{
+    assets,
+    interaction::{Behavior, Contact, InteractionSettings},
+};
 use anyhow::{Context, Result, ensure};
 use ayagami::core::{Model, Param};
 use glam::Vec2;
 use serde::Serialize;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Serialize, Default)]
 pub struct Layers {
     pub tracking: f32,
     pub motion: f32,
     pub expression: f32,
+    pub interaction: f32,
     pub physics: f32,
 }
 
@@ -43,6 +49,7 @@ impl Parameter {
                 tracking: default,
                 motion: default,
                 expression: default,
+                interaction: default,
                 physics: default,
             },
             dirty: false,
@@ -81,7 +88,7 @@ impl Parameter {
         }
     }
 
-    fn toward(&self, base: f32, direction: f32) -> f32 {
+    pub(crate) fn toward(&self, base: f32, direction: f32) -> f32 {
         let limit = if direction < 0. { self.min } else { self.max };
         base + (limit - base) * direction.abs()
     }
@@ -97,6 +104,7 @@ pub struct Pose {
     paused: bool,
     tick: u64,
     playback: Playback,
+    pub(crate) behavior: Behavior,
     rig: Option<Rig>,
     values: Vec<f32>,
     parts: Vec<f32>,
@@ -124,6 +132,7 @@ impl Pose {
             paused: false,
             tick: 0,
             playback: Playback::default(),
+            behavior: Behavior::default(),
             rig: None,
             values: vec![],
             parts: vec![],
@@ -151,10 +160,52 @@ impl Pose {
             );
         }
         pose.playback = Playback::load(model, &pose.parameters, &m, &files)?;
+        let profile = match &m.file_references.moeland_interaction {
+            Some(path) => assets::parse(files[path]).with_context(|| path.clone())?,
+            None => Default::default(),
+        };
+        pose.behavior.load(
+            Arc::make_mut(&mut pose.playback.commands).as_mut_slice(),
+            profile,
+            m.hit_areas,
+        )?;
+        for id in &pose.behavior.eyes {
+            ensure!(
+                pose.parameters.iter().any(|p| &p.id == id),
+                "unknown eye parameter {id}"
+            );
+        }
         pose.values = pose.playback.defaults.clone();
         pose.parts = vec![f32::NAN; pose.playback.parts.len()];
         pose.playback.express(&mut pose.values, 0., |_, v| v);
         Ok(pose)
+    }
+    pub fn enable_interactions(&mut self, settings: InteractionSettings, seed: u32) -> Result<()> {
+        self.behavior.enable(settings, seed)
+    }
+    pub fn interaction_settings(&self) -> InteractionSettings {
+        self.behavior.settings
+    }
+    pub fn block_interactions(&mut self, blocked: bool) {
+        self.behavior.block(blocked);
+    }
+    pub fn interaction(&self) -> Option<&str> {
+        self.behavior.state()
+    }
+    pub fn contact_zone(&self) -> Option<crate::Zone> {
+        self.behavior.zone()
+    }
+    pub fn bindings(&self) -> &std::collections::BTreeMap<String, String> {
+        &self.behavior.bindings
+    }
+    pub fn bind(&mut self, name: &str, id: Option<&str>) -> Result<()> {
+        self.behavior.bind(name, id, &self.playback.commands)
+    }
+    pub fn contact(&mut self, event: Contact) -> Result<()> {
+        if self.paused || self.playback.manual_motion() {
+            return Ok(());
+        }
+        self.behavior.contact(event, &self.playback.commands)
     }
     pub fn commands(&self) -> &[Command] {
         &self.playback.commands
@@ -259,6 +310,9 @@ impl Pose {
             target.is_finite() && target.abs().max_element() <= 1.,
             "gaze must be in [-1, 1]"
         );
+        if !self.paused && !self.playback.manual_motion() {
+            self.behavior.pointer(target, &self.playback.commands);
+        }
         self.target = target;
         Ok(())
     }
@@ -267,6 +321,9 @@ impl Pose {
         self.paused
     }
     pub fn set_paused(&mut self, paused: bool) {
+        if paused && !self.paused {
+            self.behavior.cancel();
+        }
         self.paused = paused;
     }
     pub fn elapsed(&self) -> f64 {
@@ -274,14 +331,23 @@ impl Pose {
     }
 
     pub fn tracks_cursor(&self) -> bool {
-        self.parameters
-            .iter()
-            .any(|p| !p.pinned && p.min < p.max && p.gaze_value(p.default, Vec2::ZERO).is_some())
+        self.behavior.settings.gaze
+            && self.parameters.iter().any(|p| {
+                !p.pinned && p.min < p.max && p.gaze_value(p.default, Vec2::ZERO).is_some()
+            })
     }
 
+    fn gaze_target(&self) -> Vec2 {
+        if self.behavior.settings.gaze {
+            self.target
+        } else {
+            Vec2::ZERO
+        }
+    }
     pub fn needs_tick(&self) -> bool {
         !self.paused
-            && (self.playback.active()
+            && (self.behavior.active()
+                || self.playback.active()
                 || self.rig.as_ref().is_some_and(Rig::active)
                 || self.parameters.iter().any(|p| {
                     !p.pinned
@@ -290,9 +356,11 @@ impl Pose {
                             "ParamBreath" | "ParamEyeOpen" | "ParamEyeLOpen" | "ParamEyeROpen" => {
                                 true
                             }
-                            _ => p.gaze_value(p.default, self.target).is_some_and(|v| {
-                                self.look != self.target || v != p.layers.tracking
-                            }),
+                            _ => p
+                                .gaze_value(p.default, self.gaze_target())
+                                .is_some_and(|v| {
+                                    self.look != self.gaze_target() || v != p.layers.tracking
+                                }),
                         }
                 }))
     }
@@ -323,13 +391,14 @@ impl Pose {
     }
 
     fn sample(&mut self, dt: f32) -> Result<()> {
-        self.look = self.look.lerp(self.target, -(-dt * 12.).exp_m1());
-        if self.look.distance_squared(self.target) < 1e-8 {
-            self.look = self.target;
+        let target = self.gaze_target();
+        self.look = self.look.lerp(target, -(-dt * 12.).exp_m1());
+        if self.look.distance_squared(target) < 1e-8 {
+            self.look = target;
         }
         let t = self.tick as f64 / 120.;
         let breath = (0.5 - 0.5 * (t * std::f64::consts::TAU / 4.).cos()) as f32;
-        let blink = blink_amount(t);
+        let blink = self.behavior.blink(dt, blink_amount(t));
         self.values.clone_from(&self.playback.defaults);
         if self.values.is_empty() {
             self.values.resize(self.parameters.len(), 0.);
@@ -352,6 +421,12 @@ impl Pose {
         for (p, v) in self.parameters.iter_mut().zip(&mut self.values) {
             *v = v.clamp(p.min, p.max);
             p.layers.expression = *v;
+        }
+        self.behavior
+            .step(dt, &self.playback, &self.parameters, &mut self.values);
+        for (p, v) in self.parameters.iter_mut().zip(&mut self.values) {
+            *v = v.clamp(p.min, p.max);
+            p.layers.interaction = *v;
         }
         if let Some(rig) = &mut self.rig {
             rig.step(&self.parameters, &mut self.values, dt)?;
@@ -377,7 +452,7 @@ impl Pose {
     }
 }
 
-fn blink_amount(seconds: f64) -> f32 {
+pub(crate) fn blink_amount(seconds: f64) -> f32 {
     let t = seconds % 4.3 - 3.0;
     let x = if t < 0.09 {
         t / 0.09

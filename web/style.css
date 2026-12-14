@@ -109,3 +109,8 @@ aside option:checked {background:#ffdae4; color:#742143}
 #inspect {margin-top:6px; width:100%}
 #layers div {display:flex; justify-content:space-between; font:14px/1.8 system-ui; font-variant-numeric:tabular-nums}
 #warnings small {white-space:pre-wrap; overflow-wrap:anywhere}
+#interactions label {display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 0;font-size:14px}
+#interactions input {width:18px;height:18px;accent-color:var(--berry)}
+#interactions select {max-width:100%;font-size:14px}
+#response {width:100%}
+#recenter {width:100%;margin-top:8px}

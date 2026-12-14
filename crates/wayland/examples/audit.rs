@@ -181,6 +181,65 @@ impl Audit {
         Ok(records)
     }
 
+    fn interactions(&mut self, scene: &mut Scene, alpha: &[bool]) -> Result<Value> {
+        use moeland_scene::{Contact, Zone};
+        let mut zones = [0usize; 3];
+        for y in (0..HEIGHT).step_by(10) {
+            for x in (0..WIDTH).step_by(10) {
+                if !alpha[(y * WIDTH + x) as usize] {
+                    continue;
+                }
+                let p = [x as f32 + 0.5, y as f32 + 0.5];
+                if let Some((zone, _)) = scene.contact_at(SIZE, 1., p) {
+                    let enlarged = scene.contact_at([WIDTH * 3, HEIGHT * 3], 1., p.map(|v| v * 3.));
+                    ensure!(
+                        enlarged.map(|e| e.0) == Some(zone),
+                        "hit changed at 3x {p:?}"
+                    );
+                    zones[zone as usize] += 1;
+                }
+            }
+        }
+        let mut base = scene.pose().clone();
+        base.enable_interactions(Default::default(), 42)?;
+        *scene.pose_mut() = base.clone();
+        for _ in 0..4 {
+            scene.pose_mut().advance(0.1)?;
+        }
+        let (rest, _, _) = self.frame(scene)?;
+        let mut changed = vec![];
+        for zone in [Zone::Head, Zone::Face, Zone::Body] {
+            let p = scene.pose_mut();
+            *p = base.clone();
+            p.invalidate();
+            p.contact(Contact::Tap(zone))?;
+            for _ in 0..4 {
+                p.advance(0.1)?;
+            }
+            ensure!(p.interaction().is_some(), "missing reaction");
+            let (rgba, _, _) = self.frame(scene)?;
+            changed.push(
+                rgba.iter()
+                    .zip(&rest)
+                    .filter(|(a, b)| a.iter().zip(*b).any(|(x, y)| x.abs_diff(*y) > 4))
+                    .count(),
+            );
+            let p = scene.pose_mut();
+            for _ in 0..32 {
+                p.advance(0.1)?;
+            }
+            ensure!(
+                p.interaction().is_none()
+                    && p.selected().is_empty()
+                    && p.parameters()
+                        .iter()
+                        .all(|p| p.layers.interaction == p.layers.expression),
+                "reaction did not finish"
+            );
+        }
+        Ok(json!({"zones":zones,"changed":changed}))
+    }
+
     fn render(&mut self, path: &Path, record: &mut Value) -> Result<()> {
         let start = Instant::now();
         moeland_scene::references(&std::fs::read(path)?)?;
@@ -200,6 +259,11 @@ impl Audit {
         record["opaque"] = json!(opaque);
         record["mask"] = compare(&mask, &alpha);
         record["mesh"] = compare(&scene.mesh_bounds(SIZE, 1.), &alpha);
+        if std::env::var_os("MOELAND_AUDIT_INTERACTION").is_some() {
+            record["interaction"] = self.interactions(&mut scene, &alpha)?;
+            *scene.pose_mut() = files.data().pose()?;
+            scene.pose_mut().invalidate();
+        }
         let pose = scene.pose_mut();
         record["warnings"] = json!(pose.warnings());
         record["physics"] = json!(pose.has_physics());

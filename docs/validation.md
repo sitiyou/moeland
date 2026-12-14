@@ -175,3 +175,15 @@ done
 ```bash
 python scripts/baseline.py "$sample" /sys/class/drm/cardN/device
 ```
+
+## 直接互动
+
+```bash
+cargo build --locked --release --bins --example audit
+MOELAND_AUDIT_INTERACTION=1 target/release/examples/audit /path/to/models/*/*.model3.json >target/interaction-audit.jsonl
+scripts/sway-test.sh python scripts/smoke-interaction.py target/release/moeland "/path/to/models/SetA - Model01/SetA - Model01.model3.json"
+```
+
+前者按 10 像素间距采样初始画面中不透明的位置，对比 1 倍和 3 倍的网格命中，再比较相同时刻有无回应时的 GPU 渲染结果。数组依次为头顶、脸、身体。75 个本地模型均有三区样本，225 次回应在 0.4 秒时均产生像素差异，3.6 秒时互动参数与基础表情一致。这个测试不判断动作情绪是否贴合每位角色。
+
+后者在独立 Sway 会话中检查连续点击、摸头时的眼睛与嘴型、参数锁定、选中表情和衣装恢复、暂停、菜单自定义及重载。仅在隔离桌面内运行。网页测试另检查画布点击、拖拽和居中。

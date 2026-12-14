@@ -57,7 +57,24 @@ def test(page, model, url, parameter):
     assert page.evaluate(f"steps[{tick_count}]") == 0, (
         "suspended time leaked into physics"
     )
+    rect = canvas.bounding_box()
+    center = (rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2)
+    page.mouse.click(*center)
+    page.wait_for_function("!!activePlayer.reaction", timeout=2000)
+    page.wait_for_function("!activePlayer.reaction", timeout=5000)
+    page.mouse.move(*center)
+    page.mouse.down()
+    page.mouse.move(center[0] - 42, center[1], steps=4)
+    assert page.evaluate("activePlayer.reaction") == "drag"
+    page.mouse.up()
+    assert not page.evaluate("activePlayer.reaction")
     page.click("#studio")
+    page.click("#interactions summary")
+    page.click("#recenter")
+    page.select_option("#activity", "1")
+    page.select_option("#activity", "2")
+    page.click("#interactions summary")
+    print("Web tap, release, drag and interaction settings passed")
     neutral = page.locator(".choice-group:visible .choice-grid button", has_text="平常")
     if neutral.count() and page.evaluate(
         "activePlayer.parameters().some(p => p.id === 'ParamEyeBallX')"
@@ -126,7 +143,7 @@ def test(page, model, url, parameter):
             page.click("#pause")
             print("Web hover, rollback, selection and reset passed")
     page.locator("#panel summary").first.click()
-    expect(page.locator("#layers div")).to_have_count(6)
+    expect(page.locator("#layers div")).to_have_count(7)
     page.click("#studio")
     initial = capture()
     assert has_portrait(initial), errors
