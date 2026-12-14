@@ -56,35 +56,46 @@ def check(binary, manifest):
         expression = ids("expression")[0]
         motions = ids("motion")
         assert len(motions) > 12
+        bare = ImageChops.difference(portrait(), baseline).convert("L")
         input_at(1070, 540, 3)
         start = ctl("status")
-        x, y, w, _ = start["menu"]
-        assert x + w <= 860 and start["canvas_origin"] == [860, 300]
+        x, y, w, h = start["menu"]
+        assert start["canvas_origin"] == [860, 300]
+        band = bare.crop((0, y - 300 - 16, 420, y - 300 + h + 16))
+        edge = 860 + band.point(lambda p: 255 if p > 25 else 0).getbbox()[0]
+        gap = edge - (x + w)
+        assert 12 <= gap <= 20, (edge, x, w, gap)
+        print("Panel distance from visible portrait:", gap)
 
         def at(dx, dy, button=None):
             input_at(x + dx, y + dy, button)
             status = ctl("status")
             assert status["canvas_origin"] == [860, 300]
+            assert status["menu"] in (None, [x, y, w, h])
             return status
 
         at(174, 62, 1)
-        original = portrait()
+
+        def exposed():
+            return portrait().crop((max(0, x + w - 860 + 4), 0, 420, 600))
+
+        original = exposed()
         hover = at(193, 172)
         assert hover["preview"] == outfit and hover["selected"] == start["selected"], (
             hover
         )
         time.sleep(0.35)
-        assert ImageChops.difference(portrait(), original).getbbox()
+        assert ImageChops.difference(exposed(), original).getbbox()
         restored = at(60, 25)
         assert restored["preview"] is None and restored["elapsed"] == start["elapsed"]
-        assert ImageChops.difference(portrait(), original).getbbox() is None
+        assert ImageChops.difference(exposed(), original).getbbox() is None
         applied = at(193, 172, 1)
         assert (
             applied["preview"] is None
             and outfit in applied["selected"]
             and applied["paused"]
         )
-        assert ImageChops.difference(portrait(), original).getbbox()
+        assert ImageChops.difference(exposed(), original).getbbox()
         at(225, 366, 1)
         at(42, 62, 1)
         selected = at(60, 134, 1)
@@ -97,6 +108,7 @@ def check(binary, manifest):
         assert scrolled["zoom"] == 1 and scrolled["preview"] == motions[2], scrolled
         assert at(261, 23, 1)["menu"] is None
         input_at(1070, 540, 3)
+        x, y, w, h = ctl("status")["menu"]
         assert at(60, 134)["preview"] == motions[2]
         assert at(60, 134, 1)["preview"] is None
         at(275, 328, 1)

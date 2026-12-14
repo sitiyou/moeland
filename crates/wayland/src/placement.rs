@@ -145,34 +145,49 @@ impl Placement {
         value.clamp(1 - self.canvas[axis] as i32, self.work[axis] as i32 - 1)
     }
 
+    /// Use the last visible input silhouette, already clipped to the output.
+    /// Take this measurement once so a preview cannot move its own button.
+    pub fn panel_position(&self, visible: &[[i32; 4]]) -> Option<[i32; 2]> {
+        const GAP: i32 = 16;
+        let [width, height] = self.work.map(|v| v as i32);
+        let [w, h] = moeland_viewer::Controls::DESKTOP_MENU_SIZE;
+        let center = self.origin[1] + self.canvas[1] as i32 / 2;
+        let y = (center - h / 2).clamp(0, (height - h).max(0));
+        // Ignore hair or clothing beyond the panel's vertical span. For a
+        // disconnected silhouette the entire panel may lie in an empty band.
+        let span = |band_only: bool| {
+            visible
+                .iter()
+                .filter(|[_, top, _, rh]| !band_only || *top < y + h + GAP && top + rh > y - GAP)
+                .map(|[x, _, rw, _]| (*x, x + rw))
+                .reduce(|(l, r), (x, end)| (l.min(x), r.max(end)))
+        };
+        let (left, right) = span(true).or_else(|| span(false))?;
+        let x = if left >= width - right {
+            left - w - GAP
+        } else {
+            right + GAP
+        };
+        Some([x.clamp(0, (width - w).max(0)), y])
+    }
+
     /// Fit the visible model and its panel in a single buffer. Changing the
     /// panel never changes the model's anchor, scale or off-screen crop.
-    pub fn frame(&self, zoom: f32, menu: bool) -> Frame {
+    pub fn frame(&self, zoom: f32, panel: Option<[i32; 2]>) -> Frame {
         let view = self.viewport_origin();
         let size = self.size();
-        if !menu {
+        let Some(panel) = panel else {
             return Frame {
                 origin: view,
                 size,
                 camera: self.camera(zoom),
                 panel: None,
             };
-        }
+        };
         let work = self.work.map(|v| v as i32);
         let [w, h] = moeland_viewer::Controls::DESKTOP_MENU_SIZE;
-        let center = [0, 1].map(|i| self.origin[i] + self.canvas[i] as i32 / 2);
-        let left = view[0] - w - 8;
-        let right = view[0] + size[0] as i32 + 8;
-        let x = if left >= 0 && (right + w > work[0] || center[0] >= work[0] / 2) {
-            left
-        } else if right + w <= work[0] {
-            right
-        } else if center[0] > work[0] / 2 {
-            0
-        } else {
-            (work[0] - w).max(0)
-        };
-        let panel = [x, (center[1] - h / 2).clamp(0, (work[1] - h).max(0))];
+        // The output can be resized while the panel is open.
+        let panel = [0, 1].map(|i| panel[i].clamp(0, (work[i] - [w, h][i]).max(0)));
         let origin = [0, 1].map(|i| view[i].max(0).min(panel[i]));
         let size = [0, 1].map(|i| {
             let end = (view[i] + size[i] as i32).max(panel[i] + [w, h][i]);
@@ -311,15 +326,46 @@ mod tests {
         assert_eq!(Placement::local(p.origin, [24., 475.]), [279., 60.]);
         p.keep_reachable(&mask);
         assert_eq!(p.origin, [-255, 415]);
-        let frame = p.frame(1., true);
+        let frame = p.frame(1., p.panel_position(&[[0, 475, 25, 20]]));
         assert_eq!(
             frame.origin,
             [0, 500 - moeland_viewer::Controls::DESKTOP_MENU_SIZE[1]]
         );
-        assert_eq!(frame.panel.unwrap(), [173, 0]);
+        assert_eq!(frame.panel.unwrap(), [41, 0]);
         assert_eq!(p.origin, [-255, 415]);
         p.restore();
         assert_eq!(p.origin, [0, 0]);
+    }
+
+    #[test]
+    fn panel_uses_only_visible_pixels_next_to_it_and_stays_put_on_zoom() {
+        let mut p = Placement::initial([1280, 1000]);
+        p.resize(p.work, 1.61051);
+        p.origin = [-186, -16];
+        let panel = p.panel_position(&[[0, 450, 344, 12], [0, 850, 490, 4]]);
+        assert_eq!(panel, Some([360, 271]));
+        let frame = p.frame(1.61051, panel);
+        assert_eq!(frame.origin, [0, 0]);
+        assert_eq!(frame.panel, panel);
+        p.resize(p.work, 2.);
+        let frame = p.frame(2., panel);
+        assert_eq!(frame.origin[0] + frame.panel.unwrap()[0], 360);
+        assert_eq!(p.panel_position(&[]), None);
+    }
+
+    #[test]
+    fn panel_uses_transparent_padding_and_stays_inside_narrow_outputs() {
+        let p = Placement::initial([1280, 900]);
+        let panel = p.panel_position(&[[972, 404, 196, 300]]);
+        assert_eq!(panel, Some([668, 404]));
+        let frame = p.frame(1., panel);
+        assert_eq!(frame.origin, [668, 300]);
+        assert_eq!(frame.panel, Some([0, 104]));
+        let small = Placement::initial([500, 500]);
+        assert_eq!(
+            small.panel_position(&[[60, 150, 350, 240]]),
+            Some([212, 54])
+        );
     }
 
     #[test]

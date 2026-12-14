@@ -221,7 +221,6 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
     let mut last_damage = Instant::now();
     let mut last_camera: Option<moeland_scene::Camera> = None;
     let mut mask_current = false;
-    let mut last_region = None;
     let mut model_region: Vec<[i32; 4]> = Vec::new();
     let mut previous = None;
     while !app.closed && !app.restart {
@@ -234,7 +233,7 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         }
         let zoom = app.controls.zoom();
         app.placement.resize(work, zoom);
-        let frame = app.placement.frame(zoom, app.controls.is_open());
+        let frame = app.frame();
         if let Some(panel) = frame.panel {
             app.controls.position_menu(panel);
         }
@@ -410,14 +409,14 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
             commit_input = true;
         }
         last_crop = Some(crop);
-        if last_region.as_ref() != Some(&bounds) {
+        if app.input_region != bounds {
             let region = compositor.create_region(&qh, ());
             for &[x, y, w, h] in &bounds {
                 region.add(x, y, w, h);
             }
             input.set_input_region(Some(&region));
             region.destroy();
-            last_region = Some(bounds);
+            app.input_region = bounds;
             commit_input = true;
         }
         // One callback at a time. Idle gaps between blinks need time but no GPU work.
@@ -540,6 +539,8 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
 struct App {
     outputs: std::collections::BTreeMap<u32, (wl_output::WlOutput, String)>,
     open_catalog: bool,
+    input_region: Vec<[i32; 4]>,
+    panel: [i32; 2],
     active: u32,
     restart: bool,
     unplugged: bool,
@@ -588,10 +589,15 @@ impl App {
         self.dirty |= self.controls.pointer_gone();
     }
 
+    fn frame(&self) -> placement::Frame {
+        self.placement.frame(
+            self.controls.zoom(),
+            self.controls.is_open().then_some(self.panel),
+        )
+    }
+
     fn origin(&self) -> [i32; 2] {
-        self.placement
-            .frame(self.controls.zoom(), self.controls.is_open())
-            .origin
+        self.frame().origin
     }
 }
 
@@ -824,6 +830,13 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
                 state: WEnum::Value(Pressed),
                 ..
             } if !app.placement.dragging() => {
+                if !app.controls.is_open() {
+                    let Some(panel) = app.placement.panel_position(&app.input_region) else {
+                        eprintln!("cannot place menu without a visible input region");
+                        return;
+                    };
+                    app.panel = panel;
+                }
                 app.controls.menu(x, y);
                 app.open_catalog = app.controls.is_open();
                 if app.open_catalog {

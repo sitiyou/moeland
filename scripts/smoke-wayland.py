@@ -162,7 +162,8 @@ def check(binary, manifest, scale):
         click(3)
         opened = status_now()
         assert opened["canvas_origin"] == [w - 420, h - 600]
-        assert opened["menu"][0] + opened["menu"][2] <= w - 420
+        left, top, width, height = opened["menu"]
+        assert left >= 0 and left + width < x and 0 <= top <= h - height
         if scale != 1:
             assert opened["cursor_units"] == "pixels", opened
         enlarge()
