@@ -1,8 +1,9 @@
-import init, { Moeland } from "./pkg/moeland_web.js";
-import { readModel } from "./assets.js";
+import init from "./pkg/moeland_web.js";
+import { modelHost, observeViewport } from "./host.js";
 
 const byId = id => document.getElementById(id);
 const canvas = document.querySelector("canvas");
+const host = modelHost(canvas, true);
 const status = byId("status");
 const open = byId("open");
 const folder = byId("folder");
@@ -10,6 +11,8 @@ let viewer;
 
 let pending = 0;
 let previous;
+let visible = true;
+const retry = byId("retry");
 
 function stop() {
   cancelAnimationFrame(pending);
@@ -18,7 +21,7 @@ function stop() {
 }
 
 function wake() {
-  if (!viewer || document.hidden || !viewer.needsTick) {
+  if (!viewer || document.hidden || !visible || !viewer.needsTick) {
     stop();
     return;
   }
@@ -38,8 +41,14 @@ function tick(now) {
 
 document.addEventListener("visibilitychange", wake);
 
+new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; wake(); }).observe(canvas);
+
 function report(error) {
-  stop();
+  if (error.name === "AbortError") return;
+  if (/GPU device lost|recreate surface/.test(error.message)) {
+    stop();
+    retry.hidden = false;
+  }
   status.className = "error";
   status.textContent = String(error);
   console.error(error);
@@ -65,38 +74,40 @@ function resize() {
     canvas.width = width;
     canvas.height = height;
   } else {
-    viewer.resize(width, height);
+    viewer.resize(width, height, devicePixelRatio);
     draw();
   }
 }
 
-new ResizeObserver(() => {
+observeViewport(canvas, () => {
   try { resize(); } catch (error) { report(error); }
-}).observe(canvas);
+});
 
 async function load(files) {
-  const { name, moc, textures } = await readModel(files);
-  stop();
-  viewer?.free();
-  viewer = undefined;
-  byId("tools").hidden = true;
-  byId("welcome").hidden = false;
-  viewer = await Moeland.create(canvas, moc, textures, true);
-  resize();
-  byId("welcome").hidden = true;
-  byId("tools").hidden = false;
-  status.textContent = name;
-}
-
-open.onclick = () => folder.click();
-folder.onchange = async () => {
-  open.disabled = true;
   status.className = "";
   status.textContent = "正在加载模型…";
-  try { await load([...folder.files]); }
-  catch (error) { report(error); }
-  finally { open.disabled = false; folder.value = ""; }
+  try {
+    if (!files) { stop(); viewer = undefined; }
+    const result = await (files ? host.load(files) : host.recover());
+    stop();
+    viewer = result.player;
+    resize();
+    byId("welcome").hidden = true;
+    byId("tools").hidden = false;
+    retry.hidden = true;
+    status.textContent = result.name;
+  } catch (error) { report(error); }
+}
+
+retry.onclick = () => load();
+open.onclick = () => folder.click();
+folder.onchange = () => {
+  const files = [...folder.files];
+  folder.value = "";
+  load(files);
 };
+window.addEventListener("pagehide", e => { stop(); if (!e.persisted) host.dispose(); });
+window.addEventListener("pageshow", wake);
 
 function bind(element, type, handler) {
   element.addEventListener(type, event => {
@@ -111,7 +122,7 @@ function bind(element, type, handler) {
 bind(byId("pause"), "click", () => { viewer.paused = !viewer.paused; });
 bind(byId("less"), "click", () => viewer.scroll(false));
 bind(byId("more"), "click", () => viewer.scroll(true));
-bind(byId("menu"), "click", () => viewer.menu(canvas.width - 224, canvas.height - 254));
+bind(byId("menu"), "click", () => viewer.menu(canvas.clientWidth - 224, canvas.clientHeight - 254));
 bind(canvas, "contextmenu", e => viewer.menu(e.offsetX, e.offsetY));
 bind(canvas, "wheel", e => e.deltaY !== 0 && viewer.scroll(e.deltaY < 0));
 function gaze(x, y) {

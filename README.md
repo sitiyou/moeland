@@ -2,19 +2,19 @@
 
 一个用 Rust 和 Ayagami 实现的 Live2D 模型查看器。桌面端运行在 Wayland layer-shell，网页端可嵌入已有的 Canvas。两端都支持透明渲染、滚轮缩放和内置右键菜单。
 
-读取一份 `.model3.json` 及其引用的 MOC3 和贴图。两端支持局部指针跟踪、平滑回正、自动眨眼和呼吸。具体效果取决于模型提供的参数。动作文件播放、物理、换装菜单、拖动和跨屏仍在计划中。
+读取一份 `.model3.json` 及其引用的 MOC3 和贴图。两端支持局部指针跟踪、平滑回正、自动眨眼和呼吸。具体效果取决于模型提供的参数。动作文件播放、物理、换装菜单和跨屏仍在计划中。
 
 [架构与 API](docs/api.md) · [实施计划与验收](docs/plan.md) · [界面设计](docs/design.md)
 
 ## Wayland
 
-需要 Rust 1.97+、pkg-config、Wayland 客户端开发库、Vulkan 驱动和支持 wlr-layer-shell 的合成器。在仓库根目录运行，传入一个可信的本地模型清单。
+需要 Rust 1.97+、pkg-config、Wayland 客户端开发库、Vulkan 驱动和支持 wlr-layer-shell、viewporter、fractional-scale 的合成器。在仓库根目录运行，传入一个可信的本地模型清单。
 
 ```bash
 cargo run --locked -- "/path/to/models/Sample/Sample.model3.json"
 ```
 
-模型出现在右下角的 420 × 600 透明图层中。滚轮缩放，右键打开菜单，选择 **Pause / Resume** 暂停或继续自动变化，选择 **Fit model** 复位或 **Quit moeland** 退出。也可以在终端按 Ctrl+C。图层不抢键盘焦点。输入区域由可见网格的包围框与菜单区域合并，透明边缘可能挡住少量点击。
+模型出现在右下角的 420 × 600 透明图层中。按住左键拖动，滚轮缩放，右键打开菜单，选择 **Pause / Resume** 暂停或继续自动变化，选择 **Fit model** 复位或 **Quit moeland** 退出。也可以在终端按 Ctrl+C。图层不抢键盘焦点。输入区域合并异步 alpha 掩码与菜单区域。详见[验证记录](docs/validation.md)。
 
 应用只读取指定目录中的相关文件。
 

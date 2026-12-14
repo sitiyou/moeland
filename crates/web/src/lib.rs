@@ -3,7 +3,7 @@
 
 use js_sys::Uint8Array;
 use moeland_scene::ModelData;
-use moeland_viewer::{Capabilities, Controls, Viewer};
+use moeland_viewer::{Capabilities, Controls, Viewer, Viewport};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
@@ -73,8 +73,33 @@ impl Moeland {
         })
     }
 
-    pub fn resize(&mut self, width: u32, height: u32) -> Result<(), JsError> {
-        self.viewer.resize(width, height).map_err(error)
+    pub fn resize(&mut self, width: u32, height: u32, scale: f32) -> Result<(), JsError> {
+        self.viewer
+            .resize(Viewport {
+                logical: [width, height],
+                scale,
+            })
+            .map_err(error)
+    }
+
+    pub fn replace(&mut self, moc: &[u8], textures: Vec<Uint8Array>) -> Result<(), JsError> {
+        let textures: Vec<_> = textures.iter().map(Uint8Array::to_vec).collect();
+        self.viewer
+            .replace(ModelData {
+                moc,
+                textures: &textures,
+            })
+            .map_err(error)?;
+        self.controls.reset_view();
+        Ok(())
+    }
+
+    #[wasm_bindgen(js_name=modelPoint)]
+    pub fn model_point(&self, x: f32, y: f32) -> Vec<f32> {
+        self.viewer
+            .scene()
+            .model_point(self.viewer.viewport().logical, self.controls.zoom(), [x, y])
+            .to_vec()
     }
 
     /// A detached snapshot, in model order.

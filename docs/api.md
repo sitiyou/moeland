@@ -62,9 +62,9 @@ player.draw();
 player.free();
 ```
 
-第四个参数为 true 可启用共享菜单。宿主把位置转换为 Canvas 缓冲区坐标，右键调用 `menu(x,y)`，移动、按下、释放分别调用 `pointer(x,y)`、`pointer(x,y,true)`、`pointer(x,y,false)`。滚轮调用 `scroll(up)`。输入和 `resize(width,height)` 后由宿主调用 `draw()`，允许一帧合并多次变更。`checkDevice()` 可在提交后检查已收到的设备丢失通知。示例以 CSS 像素作为缓冲区单位。
+第四个参数为 true 可启用共享菜单。宿主把位置转换为 Canvas 局部 CSS 像素坐标，右键调用 `menu(x,y)`，移动、按下、释放分别调用 `pointer(x,y)`、`pointer(x,y,true)`、`pointer(x,y,false)`。滚轮调用 `scroll(up)`。输入和 `resize(width,height,devicePixelRatio)` 后由宿主调用 `draw()`，允许一帧合并多次变更。`checkDevice()` 可在提交后检查已收到的设备丢失通知。尺寸使用逻辑像素，缓冲区按比例取整。用 modelPoint(x,y) 反算模型坐标。
 
-宿主应捕获初始化的 Promise 拒绝、方法抛出的 JS Error 和异步设备错误。示例切换模型时释放旧实例，加载失败后需重新选择。当前接口仍处于原型阶段。
+宿主应捕获初始化的 Promise 拒绝、方法抛出的 JS Error 和异步设备错误。示例通过 modelHost 取消过期请求，在同一个设备上成功创建新场景后才替换旧模型。设备丢失时可重建实例并恢复锁定参数与暂停状态。当前接口仍处于原型阶段。
 
 ## 参数、时间与输入
 

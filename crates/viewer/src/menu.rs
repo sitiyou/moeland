@@ -1,3 +1,4 @@
+use crate::Viewport;
 use egui::{
     Align2, Color32 as Color, Context, Event, FontId, FullOutput, Painter, Pos2, RawInput, Rect,
     Sense, Stroke, pos2, vec2,
@@ -33,6 +34,13 @@ pub struct Controls {
 }
 
 impl Controls {
+    pub fn reset_view(&mut self) {
+        self.steps = 0;
+        self.position = None;
+        self.bounds = None;
+        self.events.clear();
+    }
+
     pub fn zoom(&self) -> f32 {
         1.1_f32.powi(self.steps)
     }
@@ -75,17 +83,22 @@ impl Controls {
 
     pub(crate) fn layout(
         &mut self,
-        width: u32,
-        height: u32,
+        viewport: Viewport,
         desktop: bool,
         paused: &mut bool,
     ) -> FullOutput {
+        let [width, height] = viewport.logical;
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(width as f32, height as f32));
-        let input = RawInput {
+        let mut input = RawInput {
             screen_rect: Some(screen),
             events: std::mem::take(&mut self.events),
             ..Default::default()
         };
+        input
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .native_pixels_per_point = Some(viewport.scale);
         let mut action = None;
         let mut bounds = None;
         let mut output = self.context.run_ui(input, |ui| {
@@ -265,10 +278,24 @@ mod tests {
         let mut paused = false;
         for expected in [true, false] {
             state.menu(0., 0.);
-            let _ = state.layout(400, 600, true, &mut paused);
+            let _ = state.layout(
+                Viewport {
+                    logical: [400, 600],
+                    scale: 1.,
+                },
+                true,
+                &mut paused,
+            );
             for pressed in [true, false] {
                 state.pointer(90., 178., Some(pressed));
-                let _ = state.layout(400, 600, true, &mut paused);
+                let _ = state.layout(
+                    Viewport {
+                        logical: [400, 600],
+                        scale: 1.,
+                    },
+                    true,
+                    &mut paused,
+                );
             }
             assert!(!state.is_open());
             assert_eq!(paused, expected);
@@ -280,11 +307,25 @@ mod tests {
         for desktop in [true, false] {
             let mut state = Controls::default();
             state.menu(399., 599.);
-            let _ = state.layout(400, 600, desktop, &mut false);
+            let _ = state.layout(
+                Viewport {
+                    logical: [400, 600],
+                    scale: 1.,
+                },
+                desktop,
+                &mut false,
+            );
             let y = if desktop { 393. } else { 429. };
             for pressed in [true, false] {
                 state.pointer(310., y, Some(pressed));
-                let _ = state.layout(400, 600, desktop, &mut false);
+                let _ = state.layout(
+                    Viewport {
+                        logical: [400, 600],
+                        scale: 1.,
+                    },
+                    desktop,
+                    &mut false,
+                );
             }
             assert!(!state.is_open());
             assert!(state.menu_bounds().is_none());

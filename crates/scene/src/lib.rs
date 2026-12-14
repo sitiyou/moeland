@@ -29,6 +29,7 @@ pub struct Scene {
 impl Scene {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, data: ModelData<'_>) -> Result<Self> {
         let ModelData { mut moc, textures } = data;
+        assets::texture_budget(textures, device.limits().max_texture_dimension_2d)?;
         let model = ParsedModel::load(&mut moc).context("loading MOC3")?;
         let canvas = model.canvas_properties();
         ensure!(
@@ -70,6 +71,17 @@ impl Scene {
 
     pub fn set_parameter(&mut self, id: &str, value: f32) -> Result<()> {
         self.pose.set_parameter(id, value)
+    }
+
+    /// Inverse of the render camera, including the canvas origin and the Y flip.
+    pub fn model_point(&self, size: [u32; 2], zoom: f32, position: [f32; 2]) -> [f32; 2] {
+        let viewport = UVec2::from_array(size).as_vec2();
+        let ndc = (Vec2::from_array(position) * 2. / viewport - Vec2::ONE) * vec2(1., -1.);
+        (fit(&self.canvas, viewport, zoom)
+            .inverse()
+            .transform_point2(ndc)
+            * vec2(1., -1.))
+        .to_array()
     }
 
     /// Approximate hit rectangles for the last pose in top-left pixel coordinates.

@@ -1,4 +1,6 @@
 //! Surface and input adapter for the bundled viewers. Embedders can use moeland-scene alone.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod mask;
 mod menu;
 use anyhow::{Context, Result, bail, ensure};
 pub use menu::Controls;
@@ -11,13 +13,39 @@ pub struct Capabilities {
     pub builtin_menu: bool,
 }
 
+/// UI and pointer coordinates are always logical. Only attachments are scaled.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Viewport {
+    pub logical: [u32; 2],
+    pub scale: f32,
+}
+impl Viewport {
+    pub fn buffer(self, limit: u32) -> Result<[u32; 2]> {
+        ensure!(
+            self.scale.is_finite() && self.scale > 0.,
+            "invalid pixel ratio"
+        );
+        let size = self
+            .logical
+            .map(|v| (v as f64 * self.scale as f64).round() as u32);
+        ensure!(
+            size.iter().all(|v| (1..=limit).contains(v)),
+            "viewport {size:?} outside 1..={limit}"
+        );
+        Ok(size)
+    }
+}
+
 pub struct Viewer<'a> {
     surface: wgpu::Surface<'a>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
+    viewport: Viewport,
     scene: Scene,
     lost: Arc<OnceLock<String>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    mask: mask::AlphaMask,
     ui: Option<egui_wgpu::Renderer>,
     capabilities: Capabilities,
 }
@@ -74,6 +102,15 @@ impl<'a> Viewer<'a> {
             caps.alpha_modes.contains(&config.alpha_mode),
             "surface lacks premultiplied alpha"
         );
+        #[cfg(not(target_arch = "wasm32"))]
+        let mask = {
+            ensure!(
+                caps.usages.contains(wgpu::TextureUsages::TEXTURE_BINDING),
+                "surface cannot be sampled for pointer mask"
+            );
+            config.usage |= wgpu::TextureUsages::TEXTURE_BINDING;
+            mask::AlphaMask::new(&device, size)
+        };
         surface.configure(&device, &config);
 
         let scene = Scene::new(&device, &queue, data)?;
@@ -85,23 +122,54 @@ impl<'a> Viewer<'a> {
             device,
             queue,
             config,
+            viewport: Viewport {
+                logical: size,
+                scale: 1.,
+            },
             scene,
+            #[cfg(not(target_arch = "wasm32"))]
+            mask,
             lost,
             ui,
             capabilities,
         })
     }
 
-    pub fn resize(&mut self, width: u32, height: u32) -> Result<()> {
-        let limit = self.device.limits().max_texture_dimension_2d;
-        ensure!(
-            width > 0 && height > 0 && width <= limit && height <= limit,
-            "invalid viewport {width}x{height}"
-        );
-        self.config.width = width;
-        self.config.height = height;
-        self.surface.configure(&self.device, &self.config);
+    pub fn resize(&mut self, viewport: Viewport) -> Result<()> {
+        self.check_device()?;
+        let [width, height] = viewport.buffer(self.device.limits().max_texture_dimension_2d)?;
+        if (self.config.width, self.config.height) != (width, height) {
+            self.config.width = width;
+            self.config.height = height;
+            self.surface.configure(&self.device, &self.config);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.viewport.logical != viewport.logical {
+            self.mask = mask::AlphaMask::new(&self.device, viewport.logical);
+        }
+        self.viewport = viewport;
         Ok(())
+    }
+
+    pub fn viewport(&self) -> Viewport {
+        self.viewport
+    }
+
+    pub fn replace(&mut self, data: ModelData<'_>) -> Result<()> {
+        self.check_device()?;
+        let scene = Scene::new(&self.device, &self.queue, data)?;
+        self.scene = scene;
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn mask_pending(&self) -> bool {
+        self.mask.pending()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn poll_mask(&mut self) -> Result<Option<Vec<[i32; 4]>>> {
+        self.mask.poll(&self.device)
     }
 
     pub fn scene(&self) -> &Scene {
@@ -121,9 +189,18 @@ impl<'a> Viewer<'a> {
 
     pub fn draw(&mut self, controls: &mut Controls) -> Result<()> {
         self.check_device()?;
-        let frame = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(tex) => tex,
-            error => bail!("acquiring frame: {error:?}"),
+        use wgpu::CurrentSurfaceTexture as Frame;
+        let mut acquired = self.surface.get_current_texture();
+        if matches!(acquired, Frame::Outdated | Frame::Lost) {
+            self.check_device()?;
+            self.surface.configure(&self.device, &self.config);
+            acquired = self.surface.get_current_texture();
+        }
+        let (frame, reconfigure) = match acquired {
+            Frame::Success(frame) => (frame, false),
+            Frame::Suboptimal(frame) => (frame, true),
+            Frame::Timeout | Frame::Occluded => bail!("retry frame: {acquired:?}"),
+            error => bail!("recreate surface: {error:?}"),
         };
         let view = frame.texture.create_view(&Default::default());
         let mut encoder = self.device.create_command_encoder(&Default::default());
@@ -132,12 +209,7 @@ impl<'a> Viewer<'a> {
         let mut overlay = None;
         if let Some(ui) = &mut self.ui {
             let mut paused = self.scene.pose().paused();
-            let output = controls.layout(
-                self.config.width,
-                self.config.height,
-                self.capabilities.can_quit,
-                &mut paused,
-            );
+            let output = controls.layout(self.viewport, self.capabilities.can_quit, &mut paused);
             self.scene.pose_mut().set_paused(paused);
             let jobs = controls
                 .context()
@@ -154,6 +226,8 @@ impl<'a> Viewer<'a> {
         }
         self.scene
             .encode(&mut encoder, &frame.texture, controls.zoom())?;
+        #[cfg(not(target_arch = "wasm32"))]
+        self.mask.encode(&self.device, &mut encoder, &view);
         if let Some((ui, jobs, screen, free)) = overlay {
             let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -176,6 +250,43 @@ impl<'a> Viewer<'a> {
         self.queue
             .submit(commands.into_iter().chain([encoder.finish()]));
         frame.present();
+        if reconfigure {
+            self.surface.configure(&self.device, &self.config);
+        }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fractional_sizes_round_only_once() {
+        for (scale, buffer) in [
+            (1., [421, 600]),
+            (1.25, [526, 750]),
+            (1.5, [632, 900]),
+            (2., [842, 1200]),
+        ] {
+            assert_eq!(
+                Viewport {
+                    logical: [421, 600],
+                    scale
+                }
+                .buffer(2048)
+                .unwrap(),
+                buffer
+            );
+        }
+        for scale in [0., -1., f32::NAN, 4.] {
+            assert!(
+                Viewport {
+                    logical: [421, 600],
+                    scale
+                }
+                .buffer(2048)
+                .is_err()
+            );
+        }
     }
 }

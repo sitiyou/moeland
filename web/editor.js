@@ -1,15 +1,18 @@
 // Minimal DOM-only host. No animation loop or egui menu.
-import init, { Moeland } from "./pkg/moeland_web.js";
-import { readModel } from "./assets.js";
+import init from "./pkg/moeland_web.js";
+import { modelHost, observeViewport } from "./host.js";
 
 const $ = id => document.getElementById(id);
 const canvas = document.querySelector("canvas");
+const host = modelHost(canvas, false);
 const select = $("parameter");
 const slider = $("slider");
 let player;
 let params = [];
 
 function report(error) {
+  if (error.name === "AbortError") return;
+  if (/GPU device lost|recreate surface/.test(error.message)) $("retry").hidden = false;
   $("status").className = "error";
   $("status").textContent = String(error);
   console.error(error);
@@ -54,21 +57,17 @@ function update(reset) {
   } catch (error) { report(error); }
 }
 
-async function load() {
-  $("open").disabled = true;
+async function load(files) {
   $("status").className = "";
   $("status").textContent = "加载中…";
   try {
-    const { name, moc, textures } = await readModel([...$("folder").files]);
-    player?.free();
-    player = undefined;
-    params = [];
+    if (!files) player = undefined;
+    const result = await (files ? host.load(files) : host.recover());
+    const { name } = result;
+    player = result.player;
+    $("retry").hidden = true;
     $("filter").value = "";
-    $("filter").disabled = select.disabled = true;
-    filter();
-    $("welcome").hidden = false;
-    player = await Moeland.create(canvas, moc, textures, false);
-    player.resize(canvas.clientWidth, canvas.clientHeight);
+    player.resize(canvas.clientWidth, canvas.clientHeight, devicePixelRatio);
     params = player.parameters();
     $("filter").disabled = select.disabled = false;
     filter();
@@ -76,17 +75,23 @@ async function load() {
     $("welcome").hidden = true;
     $("status").textContent = name + " · " + params.length + " 项参数";
   } catch (error) { report(error); }
-  finally { $("folder").value = ""; $("open").disabled = false; }
+
 }
 
-new ResizeObserver(() => {
+observeViewport(canvas, () => {
   if (!player || !canvas.clientWidth || !canvas.clientHeight) return;
-  try { player.resize(canvas.clientWidth, canvas.clientHeight); render(); }
+  try { player.resize(canvas.clientWidth, canvas.clientHeight, devicePixelRatio); render(); }
   catch (error) { report(error); }
-}).observe(canvas);
+});
 
 $("open").onclick = () => $("folder").click();
-$("folder").onchange = load;
+$("folder").onchange = () => {
+  const files = [...$("folder").files];
+  $("folder").value = "";
+  load(files);
+};
+$("retry").onclick = () => load();
+window.addEventListener("pagehide", e => { if (!e.persisted) host.dispose(); });
 $("filter").oninput = filter;
 select.onchange = showParameter;
 slider.oninput = () => update(false);

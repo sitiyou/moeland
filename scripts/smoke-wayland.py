@@ -1,0 +1,96 @@
+"""Run only within an isolated headless Sway, 1920x1440, black background."""
+
+import argparse
+import io
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
+
+from PIL import Image, ImageChops
+
+
+def sway(command):
+    subprocess.run(["swaymsg", command], check=True, stdout=subprocess.DEVNULL)
+
+
+def screen():
+    data = subprocess.check_output(["grim", "-"])
+    return Image.open(io.BytesIO(data)).convert("RGB")
+
+
+def cursor(x, y):
+    sway(f"seat seat0 cursor set {x} {y}")
+
+
+def button(n, pressed):
+    action = "press" if pressed else "release"
+    sway(f"seat seat0 cursor {action} button{n}")
+
+
+def click(n):
+    button(n, True)
+    button(n, False)
+    time.sleep(0.22)
+
+
+def check(binary, manifest, scale):
+    sway(f"output HEADLESS-1 scale {scale}")
+    time.sleep(0.3)
+    baseline = screen()
+    app = subprocess.Popen([binary, manifest])
+
+    def bounds():
+        image = ImageChops.difference(screen(), baseline).convert("L")
+        return image.point(lambda p: 255 if p > 40 else 0).getbbox()
+
+    try:
+        for _ in range(120):
+            assert app.poll() is None
+            time.sleep(0.1)
+            if bounds():
+                break
+        before = bounds()
+        assert before, "blank overlay"
+        w, h = (round(v / scale) for v in baseline.size)
+        x, y = w - 210, h - 360
+        cursor(x, y)
+        click(3)
+        with_menu = bounds()
+        assert with_menu[2] >= baseline.width - 4, with_menu
+        cursor(x + 50, y + 70)
+        click(1)
+        larger = bounds()
+        assert larger[1] < before[1], (before, larger)
+        cursor(x, y)
+        subprocess.run(
+            [binary.parent / "examples" / "drag-test"],
+            check=True,
+            env=dict(os.environ, MOELAND_TEST_DISPLAY=os.environ["XDG_RUNTIME_DIR"]),
+        )
+        time.sleep(0.2)
+        moved = bounds()
+        assert abs((larger[0] - moved[0]) / scale - 190) < 25, (larger, moved)
+        assert abs((larger[1] - moved[1]) / scale - 80) < 25, (larger, moved)
+        print(scale, before, larger, moved, flush=True)
+    finally:
+        if app.poll() is None:
+            app.terminate()
+        app.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument("--binary", type=Path, default=Path("target/debug/moeland"))
+    args = parser.parse_args()
+    outputs = json.loads(
+        subprocess.check_output(["swaymsg", "-t", "get_outputs", "-r"])
+    )
+    if [o["name"] for o in outputs] != ["HEADLESS-1"] or outputs[0]["current_mode"][
+        "width"
+    ] != 1920:
+        raise SystemExit("requires isolated 1920x1440 HEADLESS-1")
+    for factor in [1, 1.25, 1.5, 2]:
+        check(args.binary.resolve(), args.manifest.resolve(), factor)

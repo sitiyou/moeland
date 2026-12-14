@@ -1,0 +1,54 @@
+use anyhow::{Context, Result, ensure};
+use moeland_scene::{ModelData, references};
+use std::{fs, path::Path};
+
+pub struct ModelFiles {
+    pub manifest: Vec<u8>,
+    moc: Vec<u8>,
+    textures: Vec<Vec<u8>>,
+}
+
+pub fn read_relative(root: &Path, name: &str, remaining: &mut u64) -> Result<Vec<u8>> {
+    let file = root
+        .join(name)
+        .canonicalize()
+        .with_context(|| name.to_owned())?;
+    ensure!(
+        file.starts_with(root),
+        "asset escapes model directory: {name}"
+    );
+    let meta = file.metadata()?;
+    ensure!(
+        meta.is_file() && meta.len() <= *remaining,
+        "not a regular file or asset budget exceeded: {name}"
+    );
+    *remaining -= meta.len();
+    fs::read(file).with_context(|| name.to_owned())
+}
+
+impl ModelFiles {
+    pub fn read(path: &Path) -> Result<Self> {
+        let path = path
+            .canonicalize()
+            .with_context(|| path.display().to_string())?;
+        let root = path.parent().context("manifest has no parent")?;
+        let manifest = fs::read(&path)?;
+        let mut remaining = 512 * 1024 * 1024;
+        let mut files = references(&manifest)?
+            .into_iter()
+            .map(|name| read_relative(root, &name, &mut remaining));
+        let moc = files.next().context("missing MOC3")??;
+        let textures = files.collect::<Result<Vec<_>>>()?;
+        Ok(Self {
+            manifest,
+            moc,
+            textures,
+        })
+    }
+    pub fn data(&self) -> ModelData<'_> {
+        ModelData {
+            moc: &self.moc,
+            textures: &self.textures,
+        }
+    }
+}
