@@ -8,15 +8,15 @@
 
 ## Wayland
 
-需要 Rust 1.97+、pkg-config、Wayland 客户端开发库、Vulkan 驱动和支持 wlr-layer-shell、viewporter、fractional-scale 的合成器。在仓库根目录运行，传入一个可信的本地模型清单。
+需要 Rust 1.97+、pkg-config、Wayland 客户端开发库、Vulkan 驱动、中日文字体、Fontconfig 和支持 wl_output v4、wlr-layer-shell、viewporter、fractional-scale 的合成器。在仓库根目录运行，传入一个可信的本地模型清单。
 
 ```bash
 cargo run --locked -- "/path/to/models/Sample/Sample.model3.json"
 ```
 
-模型出现在右下角的 420 × 600 透明图层中。按住左键拖动，滚轮缩放，右键打开菜单，选择 **Pause / Resume** 暂停或继续自动变化，选择 **Fit model** 复位或 **Quit moeland** 退出。也可以在终端按 Ctrl+C。图层不抢键盘焦点。输入区域合并异步 alpha 掩码与菜单区域。详见[验证记录](docs/validation.md)。
+模型出现在右下角的 420 × 600 透明图层中。按住左键拖动，滚轮缩放，右键打开菜单，在「更多」中选择动作、表情、衣装、模型或显示器，也可以暂停、复位或退出。也可以在终端按 Ctrl+C。图层不抢键盘焦点。输入区域合并异步 alpha 掩码与菜单区域。详见[验证记录](docs/validation.md)。
 
-应用只读取指定目录中的相关文件。
+[桌面配置与控制命令](docs/desktop.md) 介绍模型库、托盘和多显示器。开启穿透或隐藏后可用 `moelandctl restore` 恢复。
 
 ## Web
 
@@ -30,7 +30,7 @@ python -m http.server 8080 --bind 127.0.0.1 --directory web
 
 [调参台](http://127.0.0.1:8080/editor.html) 是一个独立的 DOM 示例。选择模型后可以搜索参数、查看上下限、用滑杆调整并恢复默认值。调参台关闭内置菜单，保持静态姿势。预览页与调参台各自读取用户选择的目录。
 
-构建脚本从 Cargo.lock 获取 wasm-bindgen 的版本，在构建目录安装匹配的 CLI，并输出 `web/pkg/` 下的 JS、WASM 和 TypeScript 声明。网页使用原生 ES 模块，开发时无需 Node。项目不附带模型，请只打开可信资源。异常 MOC3 仍有可能触发上游解析器的 panic。
+构建脚本从 Cargo.lock 获取 wasm-bindgen 的版本，在构建目录安装匹配的 CLI，并输出 `web/pkg/` 下的 JS、WASM 和 TypeScript 声明。网页使用原生 ES 模块，开发时无需 Node。另可用 `./scripts/package-web.sh` 通过 tsc 检查类型并用 npm 打包至 `target/dist/`。项目不附带模型，请只打开可信资源。异常 MOC3 仍有可能触发上游解析器的 panic。
 
 ## 检查
 

@@ -37,10 +37,37 @@ def test(page, model, url, parameter):
         # The compositor can round unchanged RGB channels by one level.
         return max(hi for _, hi in ImageChops.difference(a, b).getextrema())
 
+    page.evaluate("""async () => {
+        const {Moeland} = await import("/pkg/moeland_web.js");
+        const advance = Moeland.prototype.advance;
+        const draw = Moeland.prototype.draw;
+        window.steps = [];
+        window.submissions = 0;
+        Moeland.prototype.advance = function(dt) { steps.push(dt); return advance.call(this,dt); };
+        Moeland.prototype.draw = function() { submissions++; return draw.call(this); };
+    }""")
+    page.wait_for_function("steps.length > 3")
+    canvas.evaluate("c => c.style.transform='translateY(200vh)'")
+    page.wait_for_timeout(250)
+    tick_count = page.evaluate("steps.length")
+    page.wait_for_timeout(350)
+    assert tick_count == page.evaluate("steps.length"), "offscreen clock still running"
+    canvas.evaluate("c=>c.style.transform=''")
+    page.wait_for_function(f"steps.length > {tick_count}")
+    assert page.evaluate(f"steps[{tick_count}]") == 0, (
+        "suspended time leaked into physics"
+    )
+    page.click("#studio")
+    page.locator("#panel summary").first.click()
+    expect(page.locator("#layers div")).to_have_count(6)
+    page.click("#studio")
     initial = capture()
     assert has_portrait(initial), errors
     page.click("#pause")
     expect(page.locator("#pause")).to_have_text("继续")
+    count = page.evaluate("submissions")
+    page.wait_for_timeout(300)
+    assert count == page.evaluate("submissions"), "paused renderer still submitting"
     page.click("#pause")
     expect(page.locator("#pause")).to_have_text("暂停")
     page.click("#menu")

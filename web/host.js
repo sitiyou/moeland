@@ -18,7 +18,8 @@ export function modelHost(canvas, menu) {
         active.replace(moc, textures, bundle);
       } else {
         creating = Moeland.create(canvas, moc, textures, menu, bundle);
-        const candidate = await creating;
+        let candidate;
+        try { candidate = await creating; } finally { creating = undefined; }
         if (signal.aborted) {
           candidate.free();
           signal.throwIfAborted();
@@ -28,7 +29,7 @@ export function modelHost(canvas, menu) {
       selected = files;
       return { name, player: active };
     } finally {
-      if (pending === request) pending = creating = undefined;
+      if (pending === request) pending = undefined;
     }
   }
 

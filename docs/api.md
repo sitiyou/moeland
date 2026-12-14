@@ -15,7 +15,7 @@
 ### 技术取舍
 
 - 使用 Rust 2024 和 Cargo workspace。锁定 Ayagami 与 ayagami-render 0.2.0、egui 与 egui-wgpu 0.35.0。两条渲染路径使用同一个 wgpu 29 设备。升级时先查 `cargo tree -d`，再跑两端测试。
-- 桌面用 wayland-client 与 wayland-protocols-wlr 直接绑定 [layer-shell](https://wayland.app/protocols/wlr-layer-shell-unstable-v1)。先提交空表面，等待 configure 并确认，再创建 Vulkan 呈现链。原生句柄只在桌面入口转换，GPU Surface 早于 Wayland 对象释放。未来多输出、定时器和 IPC 同时接入时评估 calloop 与 Smithay Client Toolkit。
+- 桌面用 wayland-client 与 wayland-protocols-wlr 直接绑定 [layer-shell](https://wayland.app/protocols/wlr-layer-shell-unstable-v1)。先提交空表面，等待 configure 并确认，再创建 Vulkan 呈现链。原生句柄只在桌面入口转换，GPU Surface 早于 Wayland 对象释放。用 rustix 的 poll 同时等待 Wayland 连接与 Unix socket。
 - egui 允许在同一目标上附加一次 UI 绘制。对当前小菜单，接入成本主要是指针坐标和重绘。iced 与 Slint 可以在独立设置窗口阶段按输入法、键盘导航、无障碍、主题和 GPU 共用能力重新评估。当前没有 GTK、外部菜单程序或 WebView。ayagami-render 的依赖树含 winit，moeland 自己不启动 winit 事件循环。
 - 桌面与网页分别显式要求 Vulkan、WebGPU。两端使用预乘透明度与 RGBA8/BGRA8 Unorm。WebGL2、软件渲染等后端需要单独的测试与选择入口。
 - 参考 [Ayagami 的支持列表](https://github.com/AyagamiDev/ayagami#status) 和本地已锁定的版本。驱动、渲染与物理由 Ayagami 提供，动作、表情和部件混合在 scene 层实现。
@@ -83,7 +83,7 @@ player.free();
 调用者持有时钟。Wayland 使用单调时钟与 wl_surface.frame，网页使用 requestAnimationFrame。暂停或隐藏后重新建立时间基准。调用 `advance` 不会自动提交 GPU 帧，手动修改、尺寸变化和菜单输入仍需调用 `draw`。自动参数不变时无需重画。若只需 CPU 采样，可通过 `Pose::from_model` 从 Ayagami 模型创建独立姿势，见 [check-poses](../crates/scene/examples/check-poses.rs)。
 
 - 跟踪只接收桌面输入区或网页 Canvas 内的坐标。宿主把向下为正的像素 Y 转为向上为正的视线。鼠标离开时回正。头部使用对应方向可用范围的 65%，身体 25%，眼球使用完整范围，以指数平滑减小跳变。
-- 自动驱动识别 ParamAngleX/Y、ParamEyeBallX/Y、ParamEyeOpen、ParamEyeLOpen、ParamEyeROpen 和 ParamBreath。眨眼在睁眼默认值与 0 之间插值，避免进入某些转换模型的负数特殊表情。呼吸和眨眼是程序生成的周期变化。
+- 自动驱动识别 ParamAngleX/Y、ParamBodyAngleX/Y、ParamEyeBallX/Y、ParamEyeOpen、ParamEyeLOpen、ParamEyeROpen 和 ParamBreath。眨眼在睁眼默认值与 0 之间插值，避免进入某些转换模型的负数特殊表情。呼吸和眨眼是程序生成的周期变化。
 - [预览页](../web/app.js) 展示时间推进与内置菜单，[调参台](../web/editor.js) 展示纯 DOM 控制。后者不推进时间，便于独立观察单个参数。
 
 ## 模型资源与播放

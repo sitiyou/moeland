@@ -57,3 +57,48 @@ uv run --no-project --with playwright python scripts/smoke-playback.py /path/to/
 | ParamA | 衣摆 | 0.5601 | 1.483 s |
 | ParamBustX | 身体横向 | 0.3688 | 1.883 s |
 | ParamBustY | 身体纵向 | 0.2673 | 1.883 s |
+
+## 桌面与网页回归基线
+
+同一台 AMD GPU，使用 SetA Model02-01，单张 4096 × 4096 RGBA 贴图，解码像素为 64 MiB。原生 release 在真实 Hyprland 上开启点击穿透。Chromium 159 在私有 Sway 上以带界面的 Wayland 模式运行，启用 WebGPU 与 Vulkan。测试时间为 2026-12-14。下表保留一次本地样本，未规定跨设备性能门槛。
+
+| 指标 | Wayland Vulkan | Chromium WebGPU |
+|---|---:|---:|
+| 动画缓冲区 | 420 × 600 | 420 × 600 |
+| 首帧 | 142.0 ms | 203.3 ms |
+| 同模型重载 4 次 | 56.5–62.5 ms | 118.7–125.2 ms |
+| 帧间隔 P50 / P95 / P99 | 9.87 / 10.33 / 10.66 ms | 16.4 / 16.6 / 17.3 ms |
+| 空载与暂停时整卡功耗中位数 | 37 / 36 W | 36 / 34 W |
+| 暂停时整卡已用显存相对增量 | 537.4 MiB | 113.3 MiB |
+
+原生的首帧计到提交，重载计到成功交换场景，统计 190 个提交间隔。浏览器从本地文件选择开始计至绘制后两次 requestAnimationFrame，不含首次下载、WASM 初始化及浏览器启动，统计 90 个回调间隔。实际出图另以像素截图验证。两条路径的时钟和刷新率不同。
+
+功耗取 12 个间隔 250 ms 的 hwmon 样本，显存为 mem_info_vram_used 两次读数之差。原生在四次重载后采样，浏览器在 742 × 531 的预览页首次载入后采样。驱动缓存、其他窗口与整卡功耗波动都计入，无法据此分离进程功耗或判定有无泄漏。原生进程 VmHWM 为 239,416 KiB。WASM 线性内存在加载前约 2.9 MiB，解码上传后高水位为 168.4 MiB，包含解析器、贴图副本和分配器保留空间，不含 JS 堆或显存。
+
+构建产物 WASM 为 6,174,494 字节，gzip -9 后 2,159,625 字节，Brotli -q 9 后 1,818,079 字节。含类型与宿主的本地 npm 包约 2.2 MB。当前保留按需加载与同设备换场景。资源切换有百毫秒级开销，若用于高频切换，优先单独评估 Worker 解码。尚无充分依据常驻多份解码缓存或引入 WebGL2。
+
+## 功能复测
+
+桌面私有双输出 Sway 实测 921 项索引、日文长名搜索、错误命令、刷新保留选择、隐藏时停钟、D-Bus StatusNotifierItem 激活恢复、切屏、热拔与新建输出、手动参数保持、七套衣装选择。测试通过独立的 StatusNotifierWatcher 注册托盘，并直接调用 Activate。真实桌面未修改现有托盘配置。桌面暂停期间 550 ms 的 wl_surface.frame 请求计数保持 167，恢复后增长至 222。
+
+网页实测离屏停钟、复显首步为零、暂停停止提交、损坏 PNG 不替换旧场景、主动销毁 GPUDevice 后捕获设备错误并重建。桌面验证了真实图层重建与状态迁移，未对物理显卡注入故障。上游 MOC3 解析仍仅适用于可信模型。
+
+```bash
+cargo build --locked --bins --example drag-test
+cargo build --release --locked --bins --examples
+./scripts/package-web.sh
+models="/path/to/models"
+sample="$models/SetA - Model02-01"
+MOELAND_OUTPUTS=2 scripts/sway-test.sh uv run --no-project --python 3.12 --with dbus-next python scripts/smoke-desktop.py "$models"
+MOELAND_MODE=1920x1440 scripts/sway-test.sh uv run --no-project --with pillow python scripts/smoke-wayland.py "$sample"/*.model3.json
+flags=(--flag=--ozone-platform=wayland --flag=--enable-unsafe-webgpu --flag=--enable-features=Vulkan --flag=--use-angle=vulkan --flag=--disable-vulkan-surface)
+for suite in web scale playback; do
+  scripts/sway-test.sh uv run --no-project --with playwright --with pillow python "scripts/smoke-$suite.py" "$sample" "${flags[@]}"
+done
+```
+
+上面的浏览器开关仅用于本地隔离测试。桌面基线脚本会短暂显示当前模型并自动退出，先确认 DRM 路径与实际 GPU 对应。浏览器模式可在同一脚本后加 `--browser` 和测试开关。
+
+```bash
+python scripts/baseline.py "$sample" /sys/class/drm/cardN/device
+```

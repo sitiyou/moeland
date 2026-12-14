@@ -1,0 +1,13 @@
+{
+  "name": "moeland",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./pkg/moeland_web.js",
+    "./host": "./host.js",
+    "./assets": "./assets.js",
+    "./moeland.wasm": "./pkg/moeland_web_bg.wasm"
+  },
+  "files": ["pkg/", "assets.js", "assets.d.ts", "host.js", "host.d.ts"]
+}

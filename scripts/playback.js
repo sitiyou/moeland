@@ -20,7 +20,15 @@ async filesInput => {
   const cancelled = host.load(files);
   host.cancel();
   await reject(cancelled, "AbortError");
-  let {player} = await host.load(files);
+  let device;
+  const request = GPUAdapter.prototype.requestDevice;
+  GPUAdapter.prototype.requestDevice = async function(...args) {
+    device = await request.apply(this, args);
+    return device;
+  };
+  let player;
+  try { ({player} = await host.load(files)); }
+  finally { GPUAdapter.prototype.requestDevice = request; }
   player.draw();
   await frame(); await frame();
   const first = performance.now() - begin;
@@ -64,6 +72,22 @@ async filesInput => {
   player.setParameter(pinned.id,pinned.max);
   player.paused = true;
   await reject(host.load([]));
+  const corrupt = files.map(f => {
+    if (!f.name.endsWith(".png")) return f;
+    const invalid = new File(["invalid texture"], f.name);
+    Object.defineProperty(invalid, "webkitRelativePath", {value:f.webkitRelativePath});
+    return invalid;
+  });
+  if (corrupt.some((f,i) => f !== files[i])) await reject(host.load(corrupt));
+  player.draw();
+  await frame();
+  device.destroy();
+  await device.lost;
+  await frame();
+  let reported = false;
+  try { player.checkDevice(); }
+  catch (e) { if (!/GPU device lost/.test(e.message)) throw e; reported = true; }
+  if (!reported) throw Error("device loss did not reach the host");
   ({player} = await host.recover());
   if (!player.paused || !player.parameters().some(p => p.id===pinned.id && p.pinned && p.value===pinned.max))
     throw Error("lost player state");
