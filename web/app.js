@@ -66,7 +66,7 @@ function draw() {
       try { current.checkDevice(); } catch (error) { report(error); }
     }
   });
-  byId("pause").textContent = viewer.paused ? "继续" : "暂停";
+  byId("pause").textContent = viewer.paused ? "Resume" : "Pause";
   wake();
   byId("zoom").textContent = Math.round(viewer.zoom * 100) + "%";
 }
@@ -89,7 +89,7 @@ observeViewport(canvas, () => {
 
 async function load(files) {
   status.className = "";
-  status.textContent = "正在加载模型…";
+  status.textContent = "Loading model…";
   try {
     if (!files) { stop(); viewer = undefined; }
     const result = await (files ? host.load(files) : host.recover());
@@ -196,10 +196,10 @@ for (const type of ["pointermove", "pointerdown", "pointerup", "pointercancel", 
 
 try {
   if (!navigator.gpu || !await navigator.gpu.requestAdapter()) {
-    throw Error("当前浏览器无法使用 WebGPU，请检查硬件加速及安全上下文。");
+    throw Error("WebGPU is unavailable. Check hardware acceleration and use HTTPS or localhost.");
   }
   await init();
-  status.textContent = "滚轮缩放 · 右键打开菜单";
+  status.textContent = "Scroll to zoom · Right-click for the menu";
   open.disabled = false;
 } catch (error) { report(error); }
 
@@ -212,8 +212,8 @@ function inspect(now = Infinity) {
   if (!p) return;
   const { tracking, motion, expression, interaction, physics } = p.layers;
   byId("layers").replaceChildren(...[
-    ["默认", p.default], ["视线与自动", tracking], ["动作", motion],
-    ["表情与衣装", expression], ["互动", interaction], ["物理", physics], ["最终", p.value],
+    ["Default", p.default], ["Gaze and idle", tracking], ["Moves", motion],
+    ["Expression and outfit", expression], ["Interaction", interaction], ["Physics", physics], ["Final", p.value],
   ].map(([label, value]) => {
     const line = document.createElement("div");
     const number = document.createElement("b");
@@ -264,7 +264,7 @@ function setupPanel() {
     };
     return b;
   }
-  for (const [kind, title] of [["expression","表情"], ["motion","动作"], ["outfit","衣装"]]) {
+  for (const [kind, title] of [["expression","Faces"], ["motion","Moves"], ["outfit","Outfits"]]) {
     const list = commands.filter(c => c.kind === kind);
     if (!list.length) continue;
     const group = document.createElement("div");
@@ -277,7 +277,7 @@ function setupPanel() {
     group.className = "choice-group";
     tab.setAttribute("aria-pressed", String(!group.hidden));
     tabs.append(tab);
-    const reset = button("恢复默认", () => {
+    const reset = button("Reset", () => {
       viewer.clearChoice(kind);
       draw();
       syncChoices();
@@ -285,7 +285,7 @@ function setupPanel() {
     });
     const hint = document.createElement("div");
     hint.className = "choice-hint";
-    hint.append("悬停预览 · 点击应用", reset);
+    hint.append("Hover to preview · Click to apply", reset);
     const grid = document.createElement("div");
     grid.className = "choice-grid";
     for (const command of list) {
@@ -314,7 +314,7 @@ function setupPanel() {
     group.append(hint, grid);
     container.append(group);
   }
-  if (!commands.length) container.textContent = "模型没有动作、表情或衣装";
+  if (!commands.length) container.textContent = "This model has no motions, expressions, or outfits.";
   syncChoices();
   const warnings = viewer.warnings();
   byId("warnings").hidden = !warnings.length;
@@ -349,7 +349,7 @@ function setupInteractions() {
     wake();
   };
   if (!options.childElementCount) {
-    for (const [key,title] of Object.entries({idle:"自然待机",gaze:"视线跟踪",touch:"轻触回应",stroke:"摸头互动",drag:"拖动回弹"})) {
+    for (const [key,title] of Object.entries({idle:"Idle animation",gaze:"Follow pointer",touch:"Tap reactions",stroke:"Head pats",drag:"Drag and bounce"})) {
       const label = document.createElement("label");
       const input = document.createElement("input");
       input.type = "checkbox";
@@ -360,8 +360,8 @@ function setupInteractions() {
     }
   }
   options.onchange = activity.onchange = () => { try { apply(); } catch (e) { report(e); } };
-  event.replaceChildren(...Object.entries({happy:"点头顶",shy:"点脸颊",nod:"轻触身体",stroke:"抚摸",curious:"好奇",surprise:"惊讶",annoyed:"生气",greet:"问候",idle:"待机",dizzy:"转圈"}).map(([k,v])=>new Option(v,k)));
-  response.replaceChildren(new Option("自动",""), ...viewer.commands().filter(c=>c.kind!=="outfit").map(c=>new Option(c.label,c.id)));
+  event.replaceChildren(...Object.entries({happy:"Head tap",shy:"Cheek tap",nod:"Body tap",stroke:"Head pat",curious:"Curiosity",surprise:"Surprise",annoyed:"Annoyance",greet:"Greeting",idle:"Idle",dizzy:"Circles"}).map(([k,v])=>new Option(v,k)));
+  response.replaceChildren(new Option("Automatic",""), ...viewer.commands().filter(c=>c.kind!=="outfit").map(c=>new Option(c.label,c.id)));
   event.onchange = () => { response.value = bindings.get(event.value) ?? ""; };
   response.onchange = () => {
     try {

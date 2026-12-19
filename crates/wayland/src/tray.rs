@@ -45,12 +45,12 @@ impl Tray for Bunny {
     }
     fn menu(&self) -> Vec<MenuItem<Self>> {
         [
-            ("显示并解锁", "restore"),
-            ("暂停", "pause"),
-            ("继续", "resume"),
-            ("点击穿透", "lock"),
-            ("隐藏", "hide"),
-            ("退出 moeland", "quit"),
+            ("Show and unlock", "restore"),
+            ("Pause", "pause"),
+            ("Resume", "resume"),
+            ("Click-through", "lock"),
+            ("Hide", "hide"),
+            ("Quit moeland", "quit"),
         ]
         .into_iter()
         .map(|(label, cmd)| {

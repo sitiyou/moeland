@@ -1,49 +1,49 @@
 <!doctype html>
-<html lang="zh-Hans">
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="bunny.svg">
 <link rel="stylesheet" href="style.css">
-<title>moeland · 模型预览</title>
+<title>moeland · Model preview</title>
 <main>
   <header>
     <h1><img src="bunny.svg" width="42" alt="">moeland</h1>
-    <a href="editor.html">调参台</a>
-    <button id="open" disabled>打开模型文件夹</button>
+    <a href="editor.html">Editor</a>
+    <button id="open" disabled>Open model folder</button>
     <input id="folder" type="file" webkitdirectory multiple hidden>
   </header>
-  <section id="stage" aria-label="模型预览">
+  <section id="stage" aria-label="Model preview">
     <canvas width="640" height="640"></canvas>
-    <button id="studio" aria-expanded="false" aria-controls="panel" hidden>✦ 演出</button>
+    <button id="studio" aria-expanded="false" aria-controls="panel" hidden>✦ Performance</button>
     <aside id="panel" hidden>
-      <strong>演出与衣装</strong>
+      <strong>Performance and outfits</strong>
       <div id="commands"></div>
-      <details><summary>逐层参数</summary>
-        <select id="inspect" aria-label="查看参数"></select>
+      <details><summary>Parameter layers</summary>
+        <select id="inspect" aria-label="Inspect parameter"></select>
         <div id="layers"></div>
       </details>
-      <details id="interactions"><summary>互动设置</summary>
+      <details id="interactions"><summary>Interaction settings</summary>
         <div id="behaviors"></div>
-        <label>活跃程度<select id="activity"><option value="1">安静</option><option value="2" selected>自然</option><option value="3">活泼</option></select></label>
-        <label>自定义互动<select id="event"></select></label>
-        <select id="response" aria-label="回应动作"></select>
-        <button id="recenter">角色居中</button>
+        <label>Activity<select id="activity"><option value="1">Quiet</option><option value="2" selected>Natural</option><option value="3">Lively</option></select></label>
+        <label>Reaction for<select id="event"></select></label>
+        <select id="response" aria-label="Reaction"></select>
+        <button id="recenter">Center character</button>
       </details>
-      <details id="warnings" hidden><summary>资源提示</summary><small></small></details>
+      <details id="warnings" hidden><summary>Model warnings</summary><small></small></details>
     </aside>
     <div id="welcome">
       <div class="mascot"><img src="bunny.svg" width="116" alt=""></div>
-      <h2>今天想见谁？</h2>
-      <p>选择含有 .model3.json 的文件夹</p>
-      <small>模型只在本机打开</small>
+      <h2>Who’s joining you today?</h2>
+      <p>Choose a folder with a .model3.json file.</p>
+      <small>Your model stays on this device.</small>
     </div>
   </section>
   <footer>
-    <button id="retry" hidden>重建设备</button><output id="status" aria-live="polite">正在准备 WebGPU…</output>
+    <button id="retry" hidden>Reconnect GPU</button><output id="status" aria-live="polite">Starting WebGPU…</output>
     <div id="tools" hidden>
-      <button id="less" aria-label="缩小">−</button><span id="zoom"></span><button id="more" aria-label="放大">+</button>
-      <button id="pause">暂停</button>
-      <button id="menu">菜单</button>
+      <button id="less" aria-label="Zoom out">−</button><span id="zoom"></span><button id="more" aria-label="Zoom in">+</button>
+      <button id="pause">Pause</button>
+      <button id="menu">Menu</button>
     </div>
   </footer>
 </main>

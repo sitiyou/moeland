@@ -48,8 +48,8 @@ def check(binary, model):
         assert app.poll() is None
         assert status()["canvas_origin"] == [860, 300]
         cmds = ctl("commands")
-        expression = next(c["id"] for c in cmds if c["label"] == "平常")
-        smile = next(c["id"] for c in cmds if c["label"].endswith("sample_喜00"))
+        expression = "expression/2"
+        motion = next(c["id"] for c in cmds if c["kind"] == "motion")
         assert ctl("play", expression)
         assert ctl("play", "outfit/1")
         assert ctl("set", "ParamAngleX", "9")
@@ -105,13 +105,13 @@ def check(binary, model):
             status()["bindings"]["happy"]
             == cmds[[c["kind"] for c in cmds].index("expression")]["id"]
         )
-        assert ctl("bind", "happy", smile)
+        assert ctl("bind", "happy", motion)
         click(1070, 540, 3)
         click(1070, 375)
         wait_for("reaction", "happy")
         assert status()["selected"] == selected
         assert ctl("reload")
-        assert status()["bindings"]["happy"] == smile
+        assert status()["bindings"]["happy"] == motion
         assert ctl("bind", "happy", "default")
         assert "happy" not in status()["bindings"]
         print("Stroke, pause, settings, menu assignment and binding reset passed")

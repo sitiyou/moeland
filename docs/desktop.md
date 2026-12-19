@@ -1,6 +1,10 @@
-# Wayland 桌面使用
+# Wayland desktop guide
 
-先在仓库根目录运行 `cargo build --locked --release --bins`。启动和控制对应 `target/release/moeland`、`target/release/moelandctl`。两者不依赖 GTK。默认只索引传入清单的所在目录及其子目录。要访问全部本地模型，在 `$XDG_CONFIG_HOME/moeland/config.toml`（通常是 `~/.config/moeland/config.toml`）指定模型库。路径使用绝对路径，TOML 不展开环境变量。
+Build the desktop tools from the repository root with `cargo build --release --locked --bins`. Run `target/release/moeland` and control it with `target/release/moelandctl`. The examples below assume both are on your PATH.
+
+## Set up a library
+
+Start with `moeland /path/to/character.model3.json`. By default the library includes the manifest’s directory and its subdirectories. To browse several characters, create `$XDG_CONFIG_HOME/moeland/config.toml` (usually `~/.config/moeland/config.toml`) and set `library` to their common parent. Use absolute paths. The TOML reader does not expand shell variables.
 
 ```toml
 library = "/path/to/models"
@@ -12,33 +16,35 @@ cursor_units = "auto"
 tray = false
 remember = true
 # output = "OUTPUT-NAME"
-# font = "/path/to/cjk.ttf"
+# font = "/path/to/font.ttf"
 ```
 
-也可以让多个应用共用同一个模型库。将上例中的路径替换为实际的绝对路径，模型库根目录可以是软链接。在模型目录新增或移除模型后，用 `moelandctl refresh` 更新索引。
+The library root can be a symlink to a shared model directory. Run `moelandctl refresh` after adding or removing models. When `library` is configured, the starting model must be in its index. An explicit command-line manifest takes precedence over the last selection, then the configured `model`. The configuration file is optional.
 
-启动时优先使用命令行指定的模型，其次使用上次选择的模型，最后使用配置中的 `model`。配置了 library 时，启动模型也必须在该库的索引中。配置文件可省略。使用 tray 时需要会话 D-Bus 与 StatusNotifierWatcher。托盘左键恢复显示、解除穿透并将越界的画布移回屏幕，菜单也能操作播放和可见性。字体默认通过 fc-match 选取，指定文件时使用第一张字体。启动检查中文菜单与日文样例的字形。配置、索引或加载错误会显示原因。
+The interface is in English. For model labels, moeland uses a font selected by `fc-match` or the first face in the configured font file. Choose a font covering the characters in your models. Invalid configuration, indexing and loading errors are reported on startup.
 
-## 记住上次选择
+Set `tray = true` to use a session D-Bus StatusNotifierWatcher. Activate the tray icon to show the character, unlock input and bring the canvas back onscreen. The tray menu also controls playback and visibility.
 
-默认将桌面会话写入 `$XDG_STATE_HOME/moeland/session.json`（通常为 `~/.local/state/moeland/session.json`）。应用不会改写 `config.toml` 或模型资源。可通过 `moelandctl status` 中的 `session` 查看实际文件路径。
+## Session memory
 
-- 按清单的真实路径为每个人物单独记住已确认的表情和衣装。菜单和 `moelandctl play` 的选择都有效。“恢复默认”和 `moelandctl stop` 清除对应记录。悬停、触摸反应、动作、暂停、隐藏、穿透和手动参数锁定不写入会话。
-- 位置和缩放按显示器名称记录，切换角色时沿用当前构图。松开拖动或滚轮停止后约 250 毫秒写入，正常退出时也会保存。显式配置的 `output` 优先，否则回到上次使用的显示器。上次的显示器断开时会提示迁移到当前可用输出。
-- 互动设置和 OBS 开关在手动调整后优先于配置中的默认值。自定义互动绑定仍单独保存到 `bindings.json`。
+The desktop saves `$XDG_STATE_HOME/moeland/session.json` (usually `~/.local/state/moeland/session.json`). Check `session` in `moelandctl status` for the actual path. The app leaves the configuration and model assets untouched.
 
-在顶层配置中设置 `remember = false` 可以禁用会话读写。只想临时试用其他模型时，用 `moeland --no-remember /path/to/other.model3.json`。要清空所有会话记录，退出后将 `session.json` 移走即可。若模型重导出后已保存的命令 ID 和标签不再对应，程序会报错，避免套用其他表情或衣装。可用 `--no-remember` 临时启动，再检查会话文件。
+- Each canonical manifest path has its own confirmed expression and outfit. Both the menu and `moelandctl play` save choices. **Reset** or `moelandctl stop` clears the corresponding choice. Previews, reactions, motions, pause, visibility, click-through and pinned parameters stay local to the running instance.
+- Position and zoom are stored per display name. Switching characters keeps the current framing. Changes are written about 250 ms after a drag or wheel sequence and on normal exit. An explicit `output` takes priority over the last display. If the saved display is missing, moeland reports the move to an available one.
+- Manually changed interaction settings and OBS output preferences take precedence over configuration defaults. Reaction bindings live separately in `bindings.json`.
 
-## OBS 透明人物源
+Set `remember = false` at the top level to disable session reads and writes. For one run, use `moeland --no-remember /path/to/other.model3.json`. To clear saved state, quit and move `session.json` aside. If a new export changes the label associated with a saved command ID, loading reports the mismatch. Use `--no-remember` while inspecting the session.
 
-1. 在桌面右击人物，选择「更多 → 桌面 → 开启 OBS 输出」，或执行 `target/release/moelandctl pipewire on`。
-2. 在装有 [obs-pwvideo](https://github.com/hoshinolina/obs-pwvideo) 的 OBS 中，点「来源」下方的「+」，添加 **PipeWire Video**。在 **Source** 下拉框里选 **moeland**。请使用这一插件提供的来源，窗口采集列表只列出普通窗口。
-3. 在 OBS 内移动、缩放或裁剪这个来源。若同时采集包含桌面人物的整块屏幕，人物可能出现两次。可以把底层来源改为游戏窗口。
-4. 用同一菜单关闭输出，或执行 `target/release/moelandctl pipewire off` 移除节点。
+## Transparent video for OBS
 
-OBS 看到的是完整模型画布，保留模型自带的留白。视线、物理、动作和确认的表情、衣装与桌面共用同一个姿势。角色在桌面上的拖动和缩放不改变 OBS 构图，菜单、缩略图和悬停预览只显示在桌面。暂停保留静态画面，隐藏角色时视频源也会变成全透明，显示后恢复。切换模型或显示器可继续使用原节点。
+1. Right-click the character and choose **More → Desktop → Start OBS output**, or run `moelandctl pipewire on`.
+2. Install [obs-pwvideo](https://github.com/hoshinolina/obs-pwvideo) in OBS, add **PipeWire Video** and choose **moeland** under **Source**. Window capture lists ordinary windows and may omit the overlay.
+3. Position and crop the source in OBS. Capturing the whole desktop as well can show the character twice. Use the game window as the background source to avoid duplication.
+4. Select **Stop OBS output** or run `moelandctl pipewire off` to remove the node.
 
-首次运行默认关闭。手动开启后下次启动会自动发布节点，手动关闭后下次保持关闭。接收端离开、连接失败或服务断开都不改变已保存的开关。`moelandctl status` 中的 `remembered_pipewire` 为 `null` 表示尚未手动选择，此时使用以下配置的 `enabled` 值。
+OBS receives the complete model canvas, including its original padding. Gaze, physics, motions and confirmed looks share the desktop pose. Desktop movement, zoom, menus, thumbnails and hover previews stay out of the shot. Pause holds the frame. Hiding makes it transparent until restored. Switching models or displays keeps the node.
+
+Output is initially off. With session memory enabled, an explicit choice persists across launches, including after a client disconnect, connection failure or service interruption. A `remembered_pipewire` value of `null` in `moelandctl status` means the configuration still applies.
 
 ```toml
 [pipewire]
@@ -48,13 +54,13 @@ height = 1080
 fps = 30
 ```
 
-宽高各限 64 到 4096，总像素数上限 8,294,400，目标帧率 1 到 60。输出为预乘 alpha 的 RGBA8。有人订阅时按需单独渲染并异步回读到共享内存，静止帧复用上次回读。提高分辨率或帧率会增加 GPU 和内存带宽开销。最后一个接收端断开后释放这组输出缓冲。
+Each dimension must be 64–4096 pixels with at most 8,294,400 pixels in total. The target rate is 1–60 fps. Frames use premultiplied RGBA8. With subscribers, the app renders a separate frame on demand, reads it asynchronously into shared memory and reuses static frames. Higher resolution and frame rate cost GPU and memory bandwidth. Buffers are released after the last subscriber leaves.
 
-节点以 `Stream/Output/Video` 和 `Production` 发布，同一 PipeWire 会话中有权限的其他客户端也能读取。无需桌面录屏授权。可用 `moelandctl status` 检查 `pipewire`。关闭时值为 `null`，发布后包含节点 ID、尺寸、目标帧率、`streaming` 和已排队的 `frames`。没有接收端时 `streaming` 为 `false`。注册失败直接返回错误。运行中服务断开会停止输出，`pipewire_error` 保留原因，服务恢复后可再次手动开启。
+The node advertises `Stream/Output/Video` and `Production`. Other authorized clients in the same PipeWire session can read it without a desktop screencast prompt. The `pipewire` status field is `null` while off. Otherwise it contains the node ID, dimensions, target rate, `streaming` flag and queued `frames` count. Without a receiver, `streaming` is false. Registration errors return directly. Service loss stops output and records `pipewire_error`. Enable output again after service recovery.
 
-## 互动设置
+## Interaction settings
 
-可在配置文件末尾写入默认值。菜单「更多 → 互动设置」和 `moelandctl interaction` 修改整组互动设置，默认会在切换模型和重新启动后保留。
+Use **More → Interaction settings** or `moelandctl interaction`. Changes persist across characters and, with session memory, across restarts. Place these defaults at the end of your configuration.
 
 ```toml
 [interaction]
@@ -63,14 +69,14 @@ touch = true
 stroke = true
 drag = true
 gaze = true
-activity = 2 # 1 安静，2 自然，3 活泼
+activity = 2 # 1 Quiet, 2 Natural, 3 Lively
 ```
 
-关闭拖动回弹仍能移动角色。关闭视线跟踪会停止输出光标会话。菜单展开或手动动作播放期间不会触发新的互动。若手动选择了循环动作，可以在「动作」页点「恢复默认」结束它。
+Disabling **Drag and bounce** keeps movement available. Turning off **Follow pointer** ends the output cursor session. Opening the panel or manually playing a motion suspends new reactions. To end a looping motion, select **Moves → Reset**.
 
-「更多 → 自定义互动」中先选事件，再悬停预览动作或表情，单击保存。选「恢复自动」删除该项绑定。绑定保存在配置目录的 `bindings.json`，按模型清单的真实路径区分。动作 ID 取决于清单的分组与顺序。替换同名模型后如遇无效绑定，错误会指明文件、事件与命令，请删除对应项或重新指定。
+Under **More → Customize interactions**, choose an event, preview a motion or expression and click to bind it. **Automatic** clears the binding. The configuration directory’s `bindings.json` uses each manifest’s real path. Motion IDs depend on manifest groups and ordering. If a replacement model invalidates a binding, the error names the file, event and command. Remove or reassign that entry.
 
-```bash
+```sh
 moelandctl interaction activity 1
 moelandctl commands
 moelandctl bind happy expression/0
@@ -78,68 +84,76 @@ moelandctl bind happy default
 moelandctl status
 ```
 
-事件名有 `happy`（点头顶）、`shy`（点脸颊）、`nod`（点身体）、`stroke`（抚摸）、`curious`（好奇）、`surprise`（惊讶）、`annoyed`（生气）、`greet`（问候）、`idle`（待机）、`dizzy`（转圈）。状态中的 `contact` 是当前悬停区域，`reaction` 是临时回应，`selected` 只记录手动选择。
+| Event | Trigger | Event | Trigger |
+|---|---|---|---|
+| `happy` | Head tap | `stroke` | Head pat |
+| `shy` | Cheek tap | `curious` | Face hover |
+| `nod` | Body tap | `surprise` | Repeated taps |
+| `annoyed` | Continued taps | `greet` | Return after an absence |
+| `idle` | Idle time | `dizzy` | Circles |
 
-## 缩放、拖动与点击穿透
+Status reports the hovered region as `contact`, the temporary response as `reaction` and manual choices as `selected`.
 
-菜单关闭时滚轮缩放，菜单展开时滚轮浏览列表。滚轮缩放和面板底部的加减按钮使用相同档位，点百分比恢复 100%。每档放大约 10%，最高 10 倍。达到上限后反向一格立即缩小。放大以角色画布中心为基准，默认贴边时向屏幕内扩展。若已手动拖出边界，缩放时允许在对应方向继续越界。画布超过屏幕时，可以拖动查看其他部位。缩小到 100% 以下时只调整镜头。菜单保持原有字号。
+## Zoom, dragging and click-through
 
-鼠标悬停在角色或面板标题栏上时显示张开的手，按住左键拖动时变成握拳。右键菜单里的按钮和可选项显示指向手势，其余空白处显示普通箭头。移到透明区域后由下方的应用接管光标。光标使用合成器的主题与大小。若合成器没有提供 `wp_cursor_shape_manager_v1`，启动时会提示无法设置光标样式，拖动和菜单仍可使用。
+Scroll over the character to zoom or over the open menu to browse. The plus and minus buttons use the same steps, about 10% per step up to 10×. The first reverse step zooms out immediately. Click the percentage to reset.
 
-左键按住角色，可以把一部分拖出屏幕的任意一边或角落。松手后透明区域恢复穿透。如果只剩透明留白或极窄的边缘，程序会根据实际可点击轮廓将角色稍微移回，方便再次抓取。
+Zoom centers on the canvas. At the default edge position, it expands inward. After a deliberate drag beyond the display, zoom can extend beyond the same edge. Drag to pan an oversized canvas. Below 100%, only the camera changes. Menu text keeps its size.
 
-右击角色打开面板，再次右击或点 × 关闭。自动排列时，面板优先显示在角色右侧，与可见轮廓间隔约 16 个逻辑像素。靠近屏幕边缘时先缩小间距。右侧不足以容纳 288 个逻辑像素宽的面板时才考虑左侧。两侧都放不下时选空间较大的一侧，空间相同则选右侧。角色摆动、表情、动作和换装不会触发重新排列。
+An open hand marks draggable areas, a closed hand indicates a drag, and a pointing hand marks buttons. Transparent areas pass cursor control to the app below. The compositor supplies cursor theme and size. If `wp_cursor_shape_manager_v1` is unavailable, startup reports this and input remains usable.
 
-- **左键拖动角色**时面板一起移动，临近屏幕边缘时面板先停在屏内，角色可以继续移出屏幕。自动排列时松手或缩放后按可见轮廓重新定位，拖动途中保持原来的一侧。
-- **左键拖动标题栏**可单独移动面板，进入手动排列。面板记住与角色画布中心的相对位置，碰到屏幕边缘临时贴边，移回后间距复原。关闭重开保留偏移，切换或重载模型、重建图层和重启程序会恢复自动排列。
-- **双击标题栏**恢复自动排列。面板覆盖角色时优先操作面板，可以拖开面板再抓取角色。
+Drag part of the character beyond any edge. On release, transparent regions pass clicks through again. If almost no clickable area remains, the app moves the character just far enough to grab again. Use `moelandctl restore` to recover the canvas. Oversized dimensions are recentered at the existing zoom.
 
-`moelandctl restore` 可将越界的画布移回屏幕。超过屏幕尺寸的方向会重新居中，缩放比例不变。跨屏时请在「更多」中选择「显示器」。
+### Move the panel
 
-输入使用固定的透明 layer-shell 表面。四边锚定，独占区设为 -1，由 viewporter 将单个透明像素铺满所选输出，包括顶栏等面板预留的区域。平时只有可见的人物轮廓和菜单接收指针事件。拖动期间临时接收整个输出的指针事件，松手时同步更新子表面位置和输入区域。
+Right-click to toggle the panel or use its close button. Automatic placement prefers the right side, with about 16 logical pixels between the panel and the visible silhouette. The gap shrinks near an edge. If the 288-pixel panel cannot fit on the right, it tries the left, then the side with more space. Ties favor the right. Animation, outfit changes and previews keep the panel steady.
 
-### 视线跟踪
+- Drag the character to move both. The panel stops at the screen edge. In automatic mode it stays on the same side until release or zoom.
+- Drag the title to set a manual offset relative to the canvas center. At the screen edge, the panel temporarily clamps its position. Reopening preserves the offset. Switching or reloading models, rebuilding the layer and restarting reset it.
+- Double-click the title to restore automatic placement. If the panel overlaps the character, the panel receives input first.
 
-默认使用 [Wayland 光标会话](https://wayland.app/protocols/ext-image-copy-capture-v1#ext_image_copy_capture_cursor_session_v1) 的 `position` 事件跟踪当前输出。鼠标移到透明区域后，角色仍会转头。视线和绕圈手势使用这些坐标，点击、拖动和菜单使用普通 `wl_pointer` 事件。Moeland 不请求屏幕或光标的图像帧，也不查询合成器 IPC。开启点击穿透后视线仍可跟踪，隐藏角色时停止光标会话。
+The transparent input surface is anchored to all four edges with exclusive zone −1. Viewporter stretches one transparent pixel across the whole output, including reserved areas. The input region follows the visible character and menu. During a drag it expands to the output. On release the subsurface position and input region update together.
 
-打开菜单、悬停预览和选中表情后，视线仍会跟随指针。鼠标移到角色画布中心时，角色恢复表情设定的视线、头部和身体朝向。向两侧移动时，转动幅度取决于该方向剩余的活动范围。闭眼表情不会被自动眨眼强制睁开。拖动标题栏时仍可跟踪，拖动角色期间暂时保留视线，暂停后主画面保持静止，手动锁定的参数始终优先。
+### Gaze tracking
 
-`moelandctl status` 的 `gaze` 值可用于检查当前状态。
+The default [Wayland cursor session](https://wayland.app/protocols/ext-image-copy-capture-v1#ext_image_copy_capture_cursor_session_v1) reports `position` on the active output. Gaze and circle gestures use those coordinates across transparent areas. Clicks, drags and menus use `wl_pointer`. moeland requests no screen or cursor images and uses no compositor IPC. Click-through keeps gaze active. Hiding ends the session.
 
-| 值 | 含义 |
-| --- | --- |
-| `output` | 已收到当前显示器的光标坐标 |
-| `waiting` | 光标在其他显示器上，或会话尚未收到坐标 |
-| `inactive` | 角色已隐藏，或当前没有指针设备 |
-| `local` | 仅使用输入区域内的坐标，离开后保留最后的视线方向 |
+Tracking continues in menus, during previews and after choosing an expression. The canvas center restores the expression’s neutral gaze, head and body angles. Travel depends on the range remaining in each direction. Automatic blinking preserves closed eyes. Dragging the title keeps tracking live. Dragging the character holds the current gaze. Pause freezes the main pose and parameter locks always take priority.
 
-合成器未提供光标会话所需的接口时，启动日志会提示只能局部跟踪。设置 `local_gaze = true` 可以主动限制为局部跟踪，程序将不绑定图像捕获相关接口。
+| `moelandctl status` gaze value | Meaning |
+|---|---|
+| `output` | The current output has supplied pointer coordinates. |
+| `waiting` | The pointer is on another display or no coordinates have arrived. |
+| `inactive` | The character is hidden or no pointer device is present. |
+| `local` | Only input-region coordinates are available. The last direction is held on leave. |
 
-默认的 `cursor_units = "auto"` 按缓冲区像素解释位置。在非 100% 缩放时，指针进入输入区域后，使用相符的局部指针事件校准坐标单位。若合成器发送逻辑坐标，在首次校准前视线可能有偏差。可指定 `"logical"` 或 `"pixels"` 固定单位。`moelandctl status` 的 `cursor_units` 显示当前判断，未绑定光标会话接口时为 `null`。
+Missing cursor interfaces produce a startup notice. Set `local_gaze = true` to limit tracking to local input and skip binding capture-related interfaces.
 
-有些合成器只在显示器刷新时报告光标。模型可跟踪视线且持续 100 毫秒没有提交绘制时，Moeland 会在透明父表面标记一个逻辑像素需要更新。静止期间最多每秒十次，可能唤醒合成器，角色本身无需重绘。暂停、隐藏或禁用输出跟踪时停止这项刷新。
+With `cursor_units = "auto"`, coordinates initially use buffer pixels. On scaled outputs, matching local pointer events calibrate the units on entry. Compositors reporting logical pixels can show a temporary offset before calibration. Set `"logical"` or `"pixels"` to force units. Status reports the current `cursor_units` or `null` when the session is unavailable.
 
-### 画布和渲染尺寸
+Some compositors report coordinates only on refresh. After 100 ms without rendering while gaze is active, the parent marks one logical pixel for update. At rest this can wake the compositor up to ten times a second without redrawing the character. Pause, hide or disable output tracking to stop these updates.
 
-角色与菜单共用一个子表面。打开菜单并拖动时临时使用整个输出大小的缓冲区，避免随鼠标移动反复分配。松手后缩回可见区域。GPU 缓冲区的宽高分别限制在输出尺寸内。放大超出屏幕时，投影矩阵按完整画布等比绘制，拖动时更新镜头偏移。若子表面仍有部分越界，`wp_viewport` 只显示对应的可见像素。暂停时拖动也会更新画面。
+### Canvas and buffer size
 
-`moelandctl status` 中，`canvas` 和 `canvas_origin` 表示完整画布的尺寸和左上角位置，`logical` 和 `origin` 表示渲染视口的尺寸和位置。这些值以逻辑像素表示，原点在输出左上角，位置可以为负。`buffer` 是应用显示缩放后的实际渲染像素尺寸。
+Character and menu share a subsurface. A drag with the panel open temporarily uses an output-sized buffer to avoid repeated allocations. On release it shrinks to the visible region. Each buffer dimension stays within the output. An oversized canvas keeps its full aspect ratio in projection. Panning changes the camera offset and `wp_viewport` crops any remaining overhang.
 
-## 右键与终端
+In `moelandctl status`, `canvas` and `canvas_origin` describe the full canvas. `logical` and `origin` describe the viewport. These use logical pixels and origins may be negative. `buffer` gives the scaled physical size.
 
-右击角色直接打开「表情」「动作」「衣装」面板，只列出模型提供的分类。每次最多显示 12 项，滚轮按行浏览，拖动右侧滚动条可快速跳转。点击后保持展开，深色按钮标出当前选择。关闭后重开会记住上次打开的演出分类和各分类的滚动位置。
+## Choosing commands and models
 
-在条目上停留 180 毫秒可在角色身上预览，移开便恢复原来的播放。单击应用该项，还在播放的预览动作会接着播。主画面暂停时也可预览，直接点选动作会取中间帧，点选表情会跳过淡入。各分类可以单独「恢复默认」。`moelandctl status` 中的 `selected` 只反映已确认的选择，`preview` 是临时预览的命令 ID，`menu` 是面板在输出上的逻辑坐标和尺寸 `[x, y, width, height]`。无预览或未展开时对应字段为 `null`。
+**Faces**, **Moves** and **Outfits** list up to 12 items per page. Scroll by row or drag the scrollbar. Clicking keeps the panel open and highlights the selection. Reopening remembers the last category and scroll position.
 
-在带有 `Waifuland.Outfits` 和 `ParamOutfit` 的模型上，右键打开「衣装」，选择搭配即可原地换装。「恢复默认」切回第一套。终端可用 `moelandctl commands` 查看当前清单中的衣装名称和 ID，使用 `moelandctl play outfit/1` 切换到第二套，使用 `moelandctl stop outfit` 恢复。
+Hover for 180 ms to preview. Moving away restores playback. Clicking continues a motion already in preview. While paused, previews still work, selecting a motion samples its midpoint and choosing an expression skips the fade. **Reset** clears one category. Status includes `selected` for confirmed choices, `preview` for the temporary command ID and `menu` for logical bounds `[x, y, width, height]`. Inactive previews and closed menus report `null`.
 
-右击角色选择「模型」，一次浏览六张卡片。首次打开自动定位到当前模型，深色卡片标记当前角色。悬停显示模型名称和完整首帧，移开恢复头像。用滚轮或滚动条浏览，「定位当前」可跳回当前角色。预览期间原角色保留播放和暂停状态。单击卡片才加载模型，成功后保持桌面位置和缩放，恢复目标人物的衣装与表情，重新开始播放。模型名过长时省略尾部，终端搜索可看完整相对路径。
+Models with `Waifuland.Outfits` and `ParamOutfit` can change outfits in place. **Reset** selects the first outfit. Use `moelandctl commands` to inspect labels and IDs, `moelandctl play outfit/1` for the second outfit and `moelandctl stop outfit` to reset.
 
-预览取自 Ayagami 渲染的默认姿态，自动裁去透明留白。只为可见卡片排任务，每次处理一份模型。PNG 缓存在 `$XDG_CACHE_HOME/moeland/previews`（通常是 `~/.cache/moeland/previews`），清单内容或引用文件的大小、修改时间变化后，刷新索引会重新生成对应预览。预览失败会在卡片上提示，详细原因写入终端。可在关闭后删除缓存，下次查看时重新生成。
+**Models** shows six cards at once. **Locate** jumps to the current character. Hover to see the name and full initial pose. Clicking loads the model, keeping desktop placement and zoom, restoring its confirmed outfit and expression and restarting playback. Use the CLI for full paths when names are clipped.
 
-通过「更多」可进入桌面和显示器。点返回回到上一层。未启用托盘时仍可通过本机套接字恢复。
+Ayagami renders the default pose with transparent margins trimmed. Only visible cards queue work, one model at a time. PNG files live under `$XDG_CACHE_HOME/moeland/previews` (usually `~/.cache/moeland/previews`). Refresh invalidates entries when the manifest changes or an asset’s size or modification time changes. Preview failures appear on the card with details in the terminal. You can delete the cache after quitting.
 
-```bash
+## Command line
+
+```sh
 ctl=target/release/moelandctl
 "$ctl" status
 "$ctl" list 'Sample'
@@ -152,20 +166,20 @@ ctl=target/release/moelandctl
 "$ctl" restore
 ```
 
-| 命令 | 作用 |
+| Command | Effect |
 |---|---|
-| status / parameters / commands | 读取当前输出、资源提示、暂停与性能、逐层参数或可选命令 |
-| list [关键词] / refresh | 搜索相对路径，或重新索引清单。当前模型仍存在时保持选中。刷新失败保留原索引 |
-| load 相对路径 / reload | 选取列表中的完整 ID 或重载当前模型。新场景创建成功后交换 |
-| pipewire on / pipewire off | 发布或关闭 OBS 人物源 |
-| place X Y ZOOM_STEPS | 用 status 的 canvas_origin 和 zoom_steps 恢复桌面画布位置和缩放档位，允许部分越界。不会移动指针或改变 OBS 构图 |
-| outputs / output 名称 | 列出可用显示器或将当前角色移到指定输出 |
-| play ID [优先级] / stop 类别 | 播放动作、表情、衣装或恢复默认。优先级默认 1 |
-| set 参数 值 / reset 参数 | 手动锁定数值或解除锁定 |
-| pause / resume | 暂停或恢复时钟 |
-| show / hide / lock / unlock | 显隐、开启或关闭整个图层的输入穿透 |
-| restore / quit | 恢复显示、解锁并移回屏幕，或退出进程 |
+| `status`, `parameters`, `commands` | Inspect display, warnings, pause, performance, parameter layers and available commands. |
+| `list [query]`, `refresh` | Search relative paths or reindex. A failed refresh preserves the index. |
+| `load path`, `reload` | Load a listed ID or rebuild the current model. The scene changes only after successful creation. |
+| `pipewire on`, `pipewire off` | Publish or stop the OBS source. |
+| `place X Y ZOOM_STEPS` | Restore `canvas_origin` and `zoom_steps`, including partial overhang, without moving the pointer or changing OBS framing. |
+| `outputs`, `output name` | List displays or move to a named display. |
+| `play ID [priority]`, `stop kind` | Play a motion, expression or outfit or reset a category. Default priority is 1. |
+| `set ID value`, `reset ID` | Pin or release a parameter. |
+| `pause`, `resume` | Stop or resume the clock. |
+| `show`, `hide`, `lock`, `unlock` | Change visibility or click-through. |
+| `restore`, `quit` | Show, unlock and recover placement, or exit. |
 
-每个 XDG_RUNTIME_DIR 运行一个实例。使用私有目录中的 moeland.sock，客户端每次连接发送一行 JSON 字符串数组，如 `["play","motion/Idle/0","1"]`。服务端响应一行含 ok 或 error 的 JSON 对象。moelandctl 在失败时返回非零退出码。锁定或隐藏前会检查恢复套接字。路径和命令仅面向同一用户的本地应用。
+One instance runs per `XDG_RUNTIME_DIR`. A local client sends a newline-terminated JSON array of strings such as `["play","motion/Idle/0","1"]` to `moeland.sock`. The server returns an object containing `ok` or `error`. The CLI exits nonzero on failure. The desktop checks its recovery socket before locking or hiding. The socket and paths are intended for local applications running as the same user.
 
-每个实例使用一个活动输出。移屏时重建图层，保留姿势、参数锁定和时钟。已使用过的显示器恢复保存的位置与缩放，首次切换到新屏时沿用当前缩放，在右下角定位。热拔当前屏幕时，迁移到仍连接的首个输出，日志与 status.migration 记录原因。所有屏幕都断开时退出并报告错误。Surface 失效时先尝试重新配置，设备丢失或重新配置失败时重建一次查看器，连续失败会上报。
+Each instance has one active output. Use **More → Displays** to switch. The app rebuilds the layer while retaining pose, parameter locks and timing. Previously used displays restore their own placement and zoom. A new display starts at the lower right at the current zoom. Unplugging the active display moves the character to the first connected output and reports the reason in logs and `status.migration`. Losing every output exits with an error. Surface errors trigger reconfiguration. Device loss or failed reconfiguration allows one rebuild before reporting further failures.

@@ -1,38 +1,38 @@
 <!doctype html>
-<html lang="zh-Hans">
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="bunny.svg">
 <link rel="stylesheet" href="style.css">
-<title>moeland · 调参台</title>
+<title>moeland · Parameter editor</title>
 <main>
   <header>
     <h1><img src="bunny.svg" width="42" alt="">moeland</h1>
-    <a href="./">返回预览</a>
-    <button id="open" disabled>打开模型文件夹</button>
+    <a href="./">Preview</a>
+    <button id="open" disabled>Open model folder</button>
     <input id="folder" type="file" webkitdirectory multiple hidden>
   </header>
   <div id="editor">
-    <section id="stage" aria-label="模型预览">
+    <section id="stage" aria-label="Model preview">
       <canvas width="480" height="600"></canvas>
       <div id="welcome">
         <div class="mascot"><img src="bunny.svg" width="116" alt=""></div>
-        <h2>试试不同的表情</h2>
-        <p>打开模型后，拖动参数滑杆</p>
+        <h2>Try a new expression</h2>
+        <p>Open a model, then adjust a parameter.</p>
       </div>
     </section>
     <aside>
-      <h2>调参台</h2>
-      <label for="filter">搜索参数</label>
-      <input type="search" aria-label="搜索参数" id="filter" placeholder="ParamAngleX" disabled>
-      <label for="parameter">模型参数</label>
-      <select aria-label="模型参数" id="parameter" size="7" disabled></select>
+      <h2>Parameter editor</h2>
+      <label for="filter">Search parameters</label>
+      <input type="search" aria-label="Search parameters" id="filter" placeholder="ParamAngleX" disabled>
+      <label for="parameter">Model parameters</label>
+      <select aria-label="Model parameters" id="parameter" size="7" disabled></select>
       <div id="numbers"><span id="limits"></span><output id="value" for="slider">—</output></div>
-      <input type="range" id="slider" aria-label="参数值" step="any" disabled>
-      <button id="reset" disabled>恢复默认值</button>
+      <input type="range" id="slider" aria-label="Parameter value" step="any" disabled>
+      <button id="reset" disabled>Reset to default</button>
     </aside>
   </div>
-  <footer><button id="retry" hidden>重建设备</button><output id="status" aria-live="polite">准备中…</output></footer>
+  <footer><button id="retry" hidden>Reconnect GPU</button><output id="status" aria-live="polite">Getting ready…</output></footer>
 </main>
 <script type="module" src="editor.js"></script>
 </html>

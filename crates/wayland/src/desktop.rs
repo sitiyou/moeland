@@ -284,9 +284,9 @@ impl Desktop {
     pub fn catalog(&self, app: &mut App, pose: &Pose) -> Result<()> {
         let mut menu = moeland_viewer::Catalog::default();
         for (kind, title) in [
-            ("expression", "表情"),
-            ("motion", "动作"),
-            ("outfit", "衣装"),
+            ("expression", "Faces"),
+            ("motion", "Moves"),
+            ("outfit", "Outfits"),
         ] {
             let entries = pose
                 .commands()
@@ -318,24 +318,27 @@ impl Desktop {
             .context("current model missing from index")?;
         menu.add_models(models, current);
         menu.add(
-            "桌面",
+            "Desktop",
             None,
             vec![
-                ("锁定穿透".into(), vec!["lock".into()]),
-                ("隐藏角色".into(), vec!["hide".into()]),
-                ("刷新模型库".into(), vec!["refresh".into()]),
+                ("Enable click-through".into(), vec!["lock".into()]),
+                ("Hide character".into(), vec!["hide".into()]),
+                ("Refresh library".into(), vec!["refresh".into()]),
                 if self.video.is_some() {
                     (
-                        "关闭 OBS 输出".into(),
+                        "Stop OBS output".into(),
                         vec!["pipewire".into(), "off".into()],
                     )
                 } else {
-                    ("开启 OBS 输出".into(), vec!["pipewire".into(), "on".into()])
+                    (
+                        "Start OBS output".into(),
+                        vec!["pipewire".into(), "on".into()],
+                    )
                 },
             ],
         );
         menu.add(
-            "显示器",
+            "Displays",
             None,
             app.outputs
                 .values()
@@ -345,52 +348,52 @@ impl Desktop {
         let settings = self.config.interaction;
         let mut options = Vec::new();
         for (key, title, value) in [
-            ("idle", "自然待机", settings.idle),
-            ("gaze", "视线跟踪", settings.gaze),
-            ("touch", "轻触回应", settings.touch),
-            ("stroke", "摸头互动", settings.stroke),
-            ("drag", "拖动回弹", settings.drag),
+            ("idle", "Idle animation", settings.idle),
+            ("gaze", "Follow pointer", settings.gaze),
+            ("touch", "Tap reactions", settings.touch),
+            ("stroke", "Head pats", settings.stroke),
+            ("drag", "Drag and bounce", settings.drag),
         ] {
             options.push((
-                format!("{title}    {}", if value { "开" } else { "关" }),
+                format!("{title}    {}", if value { "On" } else { "Off" }),
                 vec!["interaction".into(), key.into(), (!value).to_string()],
             ));
         }
-        let intensity = ["安静", "自然", "活泼"][settings.activity as usize - 1];
+        let intensity = ["Quiet", "Natural", "Lively"][settings.activity as usize - 1];
         options.push((
-            format!("活跃程度    {intensity}"),
+            format!("Activity    {intensity}"),
             vec![
                 "interaction".into(),
                 "activity".into(),
                 (settings.activity % 3 + 1).to_string(),
             ],
         ));
-        menu.add("互动设置", None, options);
+        menu.add("Interaction settings", None, options);
         let mut events = Vec::new();
         for (name, title) in [
-            ("happy", "点头顶"),
-            ("shy", "点脸颊"),
-            ("nod", "轻触身体"),
-            ("stroke", "抚摸"),
-            ("curious", "好奇"),
-            ("surprise", "惊讶"),
-            ("annoyed", "生气"),
-            ("greet", "问候"),
-            ("idle", "待机"),
-            ("dizzy", "转圈"),
+            ("happy", "Head tap"),
+            ("shy", "Cheek tap"),
+            ("nod", "Body tap"),
+            ("stroke", "Head pat"),
+            ("curious", "Curiosity"),
+            ("surprise", "Surprise"),
+            ("annoyed", "Annoyance"),
+            ("greet", "Greeting"),
+            ("idle", "Idle"),
+            ("dizzy", "Circles"),
         ] {
             let current = pose.bindings().get(name);
             let label = pose
                 .commands()
                 .iter()
                 .find(|c| Some(&c.id) == current)
-                .map_or("自动", |c| &c.label);
+                .map_or("Automatic", |c| &c.label);
             events.push((
                 format!("{title} · {label}"),
                 vec!["assign".into(), name.into(), title.into()],
             ));
         }
-        menu.add("自定义互动", None, events);
+        menu.add("Customize interactions", None, events);
         app.controls.catalog.reopen(menu);
         Ok(())
     }
@@ -402,7 +405,8 @@ impl Desktop {
                 .args([
                     "-f",
                     "%{file}\n%{index}",
-                    "sans-serif:lang=zh-cn:charset=6a21 8863 4eba 3042 30b7",
+                    // egui supplies the UI font. Prefer broad coverage for model labels.
+                    "sans-serif:charset=6a21 8863 4eba 3042 30b7",
                 ])
                 .output()
                 .context("fc-match or a configured font is required for the desktop menu")?;
@@ -412,16 +416,8 @@ impl Desktop {
             (PathBuf::from(p), index.parse()?)
         };
         let bytes = std::fs::read(&path).with_context(|| path.display().to_string())?;
-        let face = ttf_parser::Face::parse(&bytes, index)
+        ttf_parser::Face::parse(&bytes, index)
             .with_context(|| format!("invalid font {} face {index}", path.display()))?;
-        for glyph in "模型库衣装动作表情显示器恢复默认播放ひらがなカタカナ".chars()
-        {
-            ensure!(
-                face.glyph_index(glyph).is_some(),
-                "{} is missing {glyph}, configure a Chinese and Japanese menu font",
-                path.display()
-            );
-        }
         app.controls.font(bytes, index);
         Ok(())
     }

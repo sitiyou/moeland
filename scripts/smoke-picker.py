@@ -109,7 +109,10 @@ def check(binary, manifest):
             return {p["id"]: p["value"] for p in ctl("parameters")}
 
         expressions = [c for c in commands if c["kind"] == "expression"]
-        if len(expressions) >= 3 and expressions[2]["label"] == "平常":
+        if (
+            len(expressions) >= 3
+            and {"ParamEyeBallX", "ParamEyeBallY"} <= eyes().keys()
+        ):
             assert expressions[2]["id"] in at(60, 170, 1)["selected"]
             at(60, 25)
             top = eyes()

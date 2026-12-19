@@ -1,52 +1,50 @@
-# moeland 实施计划
+# moeland milestones
 
-目标是让同一个模型在桌面和网页具备一致的参数语义与播放行为，同时允许两边使用不同的交互界面。每个里程碑在两端分别验收。静态渲染通过只说明该姿势可用。
+The desktop companion and browser embed share model parameters and playback behavior. Each host owns its controls and event loop. The following milestones have passed their acceptance checks on both hosts. See [validation results](validation.md) for measurements, limitations and reproduction steps.
 
-## M0 · 打通两端，已完成
+## M0 · Render on both hosts
 
-- [x] 独立 Rust 工作区，依赖锁文件，模型与构建产物留在 Git 之外。
-- [x] 同一份 MOC3 和纹理经 Ayagami 渲染，渲染层可接外部 wgpu 目标。
-- [x] Wayland 透明图层、近似点击穿透、右键菜单、缩放、退出。WebGPU Canvas、本地目录、可关闭的内置菜单和 TS 声明。
-- [x] 测试相对路径、纹理顺序、画布比例、菜单边缘与滚轮反向。用同一份测试立绘在隔离 Sway、带图形界面的 Chromium 验证像素与操作。
+- [x] Create a Rust workspace and commit the dependency lockfile. Keep models and build outputs outside Git.
+- [x] Render the same MOC3 and textures through Ayagami into a host-supplied wgpu target.
+- [x] Support transparent Wayland presentation, approximate click-through, context menus, zoom and quit. Provide a WebGPU canvas, local folder selection, an optional menu and TypeScript declarations.
+- [x] Verify relative paths, texture order, aspect ratio, menu edges and wheel reversal. Compare rendered pixels and controls in isolated Sway and Chromium sessions.
 
-每个查看器实例独立维护一个模型的姿势和时钟。已验证网页同时运行两个实例，第二个关闭内置菜单，通过 JS 修改 ParamAngleX 后画面发生变化，释放后第一个仍可绘制。桌面菜单使用中文，网页内置菜单使用英文，外层使用中文。未逐一核对全部模型画面，已测 Sway、Hyprland 与 Chromium。
+Each instance owns one pose and clock. In the two-canvas test, a JavaScript change to `ParamAngleX` visibly changed the second canvas with its menu disabled. The first kept rendering after the second was released. Testing covered Sway, Hyprland and Chromium. A successful still frame establishes only that pose.
 
-## M1 · 先稳定嵌入接口
+## M1 · Embedding and controls
 
-1. **已完成** 参数快照包含 ID、范围、默认值、当前值和锁定状态。参数编辑、镜头缩放和菜单动作分离。新增独立 DOM 调参台。
-2. **已完成** 统一逻辑像素与缓冲区像素换算，加入页面 DPR、Wayland fractional-scale 与 viewporter。按位置变换反算局部点击，菜单保持屏幕尺寸。
-3. **已完成** 按显示器有效区域处理拖动。比较网格包围框和异步低分辨率 alpha 掩码，记录穿透误差与 GPU 等待。将菜单矩形单独并入输入区。
-4. **已完成** 对超大贴图和非法引用做加载前检查。处理重载竞争、取消、表面丢失、设备错误，区分可重试错误和必须换模型的错误。
+- [x] Expose snapshots with ID, range, default, current value and lock state. Separate editing, camera zoom and menu actions. Supply a DOM parameter editor.
+- [x] Map logical coordinates to buffer pixels with device pixel ratio, fractional scaling and viewporter. Invert the camera for input and keep the menu at a constant logical size.
+- [x] Bound drags per output, compare mesh bounds with asynchronous alpha masks and include menu rectangles in the input region. Record missed clicks, blocked clicks and GPU waits.
+- [x] Reject oversized textures and invalid references. Handle overlapping loads, cancellation, surface loss and device errors. Report whether the host should retry or select another model.
 
-验收时用两个独立 Canvas 同时加载并单独销毁一个，另一个继续响应。测试 100%、125%、150%、200% 缩放、四角菜单、小窗口、离屏后恢复。拖动与菜单不能同时接管指针。静止时角色无需连续重绘。透明父表面的视线刷新见[桌面说明](desktop.md)。
+Checks cover two independent canvases, 100%, 125%, 150% and 200% scaling, all four corners, small windows and return from offscreen suspension. Menu and drag input stay separate. A static character can stop drawing while the [transparent parent tracks the pointer](desktop.md#gaze-tracking).
 
-## M2 · 参数和时间
+## M2 · Parameters and timing
 
-1. **已完成** 建立可复现的逐帧采样。已测试 30、60、120 Hz 的等时输入序列、暂停、恢复和长帧。
-2. **已完成** 视线跟踪、眨眼、呼吸。以模型声明的参数范围为准，向上看对应正 Y。桌面端通过 Wayland 光标会话跟踪当前显示器内的指针，网页端由 Canvas 宿主传入坐标。
-3. **已完成** 对接 Ayagami 物理，明确跟踪、动作、表情、物理的写入顺序和混合规则，允许调试面板查看每层贡献。
+- [x] Compare deterministic samples at 30, 60 and 120 Hz, including pauses, resumes and long frames.
+- [x] Drive gaze, blinks and breathing within the model’s declared ranges. Positive Y means up. Wayland supplies output coordinates through a cursor session. The web host supplies canvas coordinates.
+- [x] Connect Ayagami physics and define the order of tracking, animation, expression and physics. Inspect values after each layer.
 
-验收时固定时间与指针轨迹，对比两端参数序列。记录头发、衣服、身体摆动的振幅与稳定时间。恢复页面后不得把整个隐藏时长一次性送入物理。
+Replay the same clock and pointer trace on both hosts. Measure hair, clothing and body displacement and settling time. Resume without applying the entire hidden interval to physics.
 
-## M3 · 动作、表情与衣装
+## M3 · Motions, expressions and outfits
 
-1. **已完成** 分别解析 motion3、exp3 和 pose3 文件，覆盖曲线、循环、优先级、互斥部件、显隐及淡入淡出。区分模型没有资源和播放器尚未实现。
-2. **已完成** 建立命令列表。使用稳定 ID 选取动作、表情与服装，避免把翻译后的标签当标识。读取 `Waifuland.Outfits` 衣装表和 ParamOutfit，只有模型声明该能力时才显示入口。
-3. **已完成** 明确离散姿势和连续参数的过渡边界。验证中断、重复点击、换装时保留表情，以及互斥部件不重叠。
+- [x] Parse motion3, exp3 and pose3 data. Handle curves, loops, priority, visibility, mutually exclusive parts and fades. Distinguish missing assets from unsupported features.
+- [x] Expose stable command IDs independent of labels. Show outfit selection for models that declare `Waifuland.Outfits` and `ParamOutfit`.
+- [x] Separate discrete choices from continuous fades. Verify interruptions, repeated selections, expression retention during outfit changes and exclusive parts.
 
-验收选取普通模型、带遮罩模型、转换模型和多衣装模型。每个动作检查首帧、中段、末帧和切换前后帧，保留参数日志和局部画面差异。允许对特定效果标注近似，报告需列出模型名、动作和原因。
+Tests cover ordinary, masked, converted and multi-outfit models. Sample the first, middle and final frames and both sides of each switch. Keep parameter traces, regional pixel differences and reasons for approximations.
 
-## M4 · 桌面体验与前端分发
+## M4 · Desktop experience and web distribution
 
-- [x] 桌面支持多输出、热插拔、锁定穿透、托盘恢复、TOML 配置、Unix socket 和 moelandctl。隐藏前确保有可用的恢复入口。文件读写、托盘和 IPC 留在桌面端。
-- [x] 用本地 921 个模型检验目录索引和搜索，按需读取贴图，刷新后保留仍存在的选择。测试中日文长名。单独统计清单可读、GPU 加载、绘制成功、动画一致性四种结果。
-- [x] 网页提供 ES 模块、类型声明和不依赖框架的集成示例，测试组件重复挂载、切换和释放。测量首次可见耗时、下载体积、解码峰值和显存，再决定是否增加 Worker、资源缓存或 WebGL2。
-- [x] 在真实桌面与浏览器分别记录 GPU 型号、像素尺寸、静止功耗、切换延迟和帧时间分位数，建立回归基线。
+- [x] Support multiple outputs, hotplug, click-through, tray recovery, TOML configuration, a Unix socket and `moelandctl`. Check recovery before hiding. Keep local files, tray and IPC in the desktop host.
+- [x] Test indexing and search with 921 models, including long Unicode names. Load textures on demand and keep valid selections after refresh. Count manifest reads, GPU loads, rendered frames and timing checks separately.
+- [x] Ship ES modules, type declarations and framework-free examples. Test repeated mounting, replacement and disposal. Measure time to first display, download size, decode memory and GPU usage.
+- [x] Record hardware, pixel dimensions, idle power, switching latency and frame-time percentiles on the desktop and in the browser.
 
-## 验证记录
+## Acceptance notes
 
-M0–M4 的范围已验收。详见[批测数据、偏差、硬件基线与复测命令](validation.md)和[桌面操作说明](desktop.md)。对原游戏的逐像素一致性未作承诺。
+The CPU audit sampled 33,065 parameters across 921 MOC3 files for 4.5 seconds each without an out-of-range value. This does not establish pixel accuracy against the original artwork.
 
-本机批测 921 份 MOC3，共 33,065 个参数，逐个检查参数范围和 4.5 秒的自动姿势采样，未发现超范围值。另见[GPU 批测与缩放记录](validation.md)。
-
-当前使用的示例只有本地文件，仓库未收录游戏素材。Wayland 端在隔离 Sway 中通过虚拟指针和截图检查菜单、拖动、暂停和恢复。测试从 `moelandctl status` 取得面板位置。网页测试见 README。当前环境中无头 Chromium 在创建共享图像时失败，虽然缩放数值可变，画布仍为空白。改在隔离 Sway 内以带界面的 Chromium 和 Vulkan 跑通。回归测试检查实际页面截图，不能用 DOM 状态代替出图验证。
+Desktop checks use a virtual pointer and screenshots inside isolated Sway. The harness gets panel coordinates from `moelandctl status`. In the original browser run, headless Chromium failed to create shared images and left a blank canvas even though the zoom indicator changed. Headed Chromium with Vulkan inside Sway passed the pixel checks. See the [desktop guide](desktop.md) and [test commands](validation.md).

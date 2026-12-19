@@ -90,7 +90,7 @@ impl Catalog {
             .map(|(label, id)| (label, vec!["load".into(), id]))
             .collect();
         let mut models = Group {
-            title: "模型".into(),
+            title: "Models".into(),
             kind: None,
             entries,
             row: 0,
@@ -107,7 +107,11 @@ impl Catalog {
             }
         }
         if let Some(old) = self.groups.get(self.active)
-            && (old.tab() || matches!(old.title.as_str(), "互动设置" | "自定义互动"))
+            && (old.tab()
+                || matches!(
+                    old.title.as_str(),
+                    "Interaction settings" | "Customize interactions"
+                ))
             && let Some(index) = next.groups.iter().position(|g| g.title == old.title)
         {
             next.active = index;
@@ -244,7 +248,9 @@ impl Catalog {
                     FAINT
                 },
             );
-            text(r, label, 14., if selected { Color32::WHITE } else { INK });
+            // Five tabs share the same width as four on models without outfits.
+            let size = if r.width() < 50. { 12. } else { 14. };
+            text(r, label, size, if selected { Color32::WHITE } else { INK });
             (response.clicked(), hot)
         };
         bunny(p, min + vec2(28., 26.));
@@ -272,7 +278,7 @@ impl Catalog {
         for i in 0..=tabs {
             let is_more = i == tabs;
             let label = if is_more {
-                "更多"
+                "More"
             } else {
                 &self.groups[i].title
             };
@@ -354,8 +360,8 @@ impl Catalog {
                     let ink = if current { Color32::WHITE } else { INK };
                     match self.thumbnails.get(&cmd[1]) {
                         Some(Some(texture)) => portrait(p, photo, texture, hot),
-                        Some(None) => text(photo, "预览失败", 12., ink),
-                        None => text(photo, "载入中…", 12., ink),
+                        Some(None) => text(photo, "Failed", 12., ink),
+                        None => text(photo, "Loading…", 12., ink),
                     }
                     let name = label
                         .rsplit_once(" - ")
@@ -374,16 +380,16 @@ impl Catalog {
             let help = if let Some(idx) = hover {
                 let label = &group.entries[idx].0;
                 if kind.is_some() && self.blocked != Some(idx) {
-                    format!("预览 · {label}")
+                    format!("Preview · {label}")
                 } else {
                     label.clone()
                 }
             } else if models {
-                "悬停看全身 · 点击切换".to_owned()
+                "Hover to view · Click to switch".to_owned()
             } else if kind == Some("binding") {
-                format!("{} · 选择回应", group.title)
+                format!("{} · Pick a reaction", group.title)
             } else if kind.is_some() {
-                "悬停预览 · 点击应用".to_owned()
+                "Hover to try · Click to apply".to_owned()
             } else {
                 group.title.clone()
             };
@@ -394,21 +400,21 @@ impl Catalog {
                 MUTED,
             );
             if kind == Some("binding") {
-                if button(20, rect(194., 83., 80., 28.), "恢复自动", false).0
+                if button(20, rect(194., 83., 80., 28.), "Automatic", false).0
                     && let Some((_, cmd)) = group.entries.first()
                 {
                     self.pending = Some(vec!["bind".into(), cmd[1].clone(), "default".into()]);
                 }
             } else if let Some(kind) = kind {
-                if button(20, rect(194., 83., 80., 28.), "恢复默认", false).0 {
+                if button(20, rect(194., 83., 80., 28.), "Reset", false).0 {
                     self.pending = Some(vec!["stop".into(), kind.into()]);
                     self.error = None;
                 }
             } else if let Some(index) = group.current_model {
-                if button(20, rect(194., 83., 80., 28.), "定位当前", false).0 {
+                if button(20, rect(194., 83., 80., 28.), "Locate", false).0 {
                     row = (index / cols).min(max_row);
                 }
-            } else if button(20, rect(194., 83., 80., 28.), "返回", false).0 {
+            } else if button(20, rect(194., 83., 80., 28.), "Back", false).0 {
                 switch = Some(usize::MAX);
             }
             if kind.is_none() {
@@ -423,7 +429,12 @@ impl Catalog {
                 hover = None;
             }
         } else {
-            text(rect(13., 82., 260., 30.), "模型与桌面", 13., MUTED);
+            text(
+                rect(13., 82., 260., 30.),
+                "Desktop and interactions",
+                13.,
+                MUTED,
+            );
             for (i, group) in self.groups.iter().enumerate().skip(tabs) {
                 if button(
                     40 + i,
@@ -436,7 +447,7 @@ impl Catalog {
                     switch = Some(i);
                 }
             }
-            if button(55, rect(13., 298., 262., 32.), "退出 moeland", false).0 {
+            if button(55, rect(13., 298., 262., 32.), "Quit moeland", false).0 {
                 return Some(Action::Quit);
             }
         }
@@ -464,31 +475,17 @@ impl Catalog {
         .enumerate()
         {
             let r = rect(x, 350., w, 32.);
-            let label = match item {
-                Action::Reset => format!("{:.0}%", zoom * 100.),
-                Action::Playback => {
-                    if paused {
-                        "继续".into()
-                    } else {
-                        "暂停".into()
-                    }
-                }
-                _ => String::new(),
-            };
-            if button(60 + index, r, &label, false).0 {
+            if button(60 + index, r, "", false).0 {
                 action = Some(item);
             }
-            if item != Action::Reset {
-                icon(
-                    p,
-                    if item == Action::Playback {
-                        r.left_center() + vec2(17., 0.)
-                    } else {
-                        r.center()
-                    },
-                    item,
-                    paused,
-                );
+            match item {
+                Action::Reset => text(r, &format!("{:.0}%", zoom * 100.), 14., INK),
+                Action::Playback => {
+                    icon(p, r.left_center() + vec2(17., 0.), item, paused);
+                    let label = if paused { "Resume" } else { "Pause" };
+                    text(r.with_min_x(r.left() + 25.), label, 14., INK);
+                }
+                _ => icon(p, r.center(), item, paused),
             }
         }
         if let Some(i) = switch {

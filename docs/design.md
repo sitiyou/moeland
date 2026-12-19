@@ -1,31 +1,41 @@
-# 界面设计
+# Interface design
 
-moeland 的形象是一只带蝴蝶结的小兔。网页欢迎页使用完整标记，右键菜单缩成兔耳和腮红。模型加载后，欢迎插画退出画布。桌面平时只保留角色。装饰只出现在操作区，给轮廓和透明区域留出空间。
+The bunny with a bow is moeland’s mascot. The welcome page shows the full illustration. The menu keeps the ears and blush. Once a model loads, the illustration disappears so the character has the stage to themselves. On the desktop, controls appear only when requested.
 
-| 用途 | 色值 | 使用位置 |
+| Color | Value | Use |
 |---|---|---|
-| 奶白 | `#FFFAF7` | 菜单底色 |
-| 樱粉 | `#FFE4EB` | 悬停、缩放标记和分隔线 |
-| 莓果 | `#AA3861` | 图标、强调和退出 |
-| 可可 | `#553545` | 菜单正文 |
-| 蜂蜜 | `#FFE5A2` | 蝴蝶结与欢迎页点缀 |
+| Cream | `#FFFAF7` | Menu background |
+| Blush | `#FFE4EB` | Hover states, zoom badge and dividers |
+| Berry | `#AA3861` | Icons, selection and quit action |
+| Cocoa | `#553545` | Menu text |
+| Honey | `#FFE5A2` | Bow and welcome accents |
 
-## 已实现
+## Choosing a look
 
-- 桌面右键面板和网页演出面板均以分类按钮和双列列表展示资源。悬停 180 毫秒在角色上试用，移开取消，单击后可继续选择。网页窄屏将列表移到角色下方，触屏直接点选。网页的画布右键菜单仍保留紧凑布局。
-- 网页保留可使用键盘操作的 DOM 按钮，窄屏下模型名与控件分行。打开文件夹后只显示模型名，未把文件系统路径放进 UI。
-- 内置菜单可以按实例关闭。网页不显示退出进程的命令。桌面默认不抢占键盘焦点。
+The desktop menu and the web **Performance** panel organize choices under **Faces**, **Moves** and **Outfits**. Only categories with content appear. Hover for 180 ms to preview, move away to cancel or click to apply and keep browsing. Touch users can tap directly. Both hosts support pause and resume.
 
-- 调参台使用浏览器原生搜索框、列表与滑杆。宽屏右侧控制，窄屏移到模型下方。手动编辑时停止自动变化，避免滑杆与跟踪同时改写姿势。
-- 两端查看器都能通过菜单暂停和恢复自动变化，网页另提供独立 DOM 按钮。
+The desktop panel shows six rows of two choices. **Models** shows six cards in two rows and starts at the current character. Hover to see the full portrait, then click to load it. Each group remembers its scroll position. Use `moelandctl list` to search the full paths of long names.
 
-- 桌面通过 Fontconfig 或配置文件定位中日文字体，启动时检查字形。网页使用 DOM 显示模型名称、动态命令和逐层参数。网页画布菜单只使用拉丁文本。
-- 桌面右键面板优先放在角色旁。演出分类显示六行，模型库显示三列两行卡片。首次进入模型库时定位到当前角色，悬停查看完整立绘，点击切换。滚动条可拖动，记住每个分类的位置。桌面与显示器归入「更多」。终端可用 moelandctl list 搜索完整相对路径。拖动角色时面板跟随，拖动标题栏时只改变面板相对画布中心的偏移。自动排列在松手时判断是否换侧。双击标题栏恢复自动排列。
+The panel follows the character during a drag. Automatic placement favors the right side and reconsiders the side on release. Drag the title to set an offset from the canvas center. Double-click the title to restore automatic placement. **More** contains desktop, display and interaction controls. The overlay leaves keyboard focus with the current application.
 
-- 轻点在松手时识别，移动超过 4 个逻辑像素就转为拖动。头顶抚摸需要左右换向两次，按头部宽度计算距离。脸部悬停、连续点击、两圈绕行、短时闲置和久别后的问候各自触发短回应。连续动作优先避开最近两个候选。
-- 默认约每 3 到 7 秒眨一次眼。自然活跃度下，轻微待机动作间隔约 11 到 26 秒，偶尔转头或歪头。无互动超过三分钟后延长间隔。用户暂停时行为时钟也会停止。
+## Web controls
 
-## 后续设计候选
-- 多模型入口采用搜索框、最近使用和收藏。大列表虚拟滚动，菜单内下钻并提供返回。长标签按实际字形宽度截断，可查看完整名称。小屏避免多层菜单相互遮挡。
-- 为系统的减少动态效果设置提供独立选项。
-- 当视口小于当前菜单时，可由网页自定义 DOM 控件。后续为内置菜单增加紧凑、滚动和键盘导航模式，覆盖 320 像素窄屏与高 DPI。
+The demo uses keyboard-accessible DOM controls and displays the model name without its filesystem path. On narrow screens the choices move below the character and the footer can wrap. The canvas context menu stays compact. Each host can disable the built-in menu, and the browser omits the quit action.
+
+The parameter editor uses native search, list and slider controls beside the model or below it on narrow screens. Its clock stays stopped so the parameter being edited stays still.
+
+## Text and fonts
+
+The interface uses English. Model names and command labels come from the supplied files. The desktop uses egui’s built-in fonts for controls and a system or configured font for extra glyphs. The web demo uses DOM text for model names, commands and parameter layers.
+
+## Gestures and timing
+
+A tap completes on release. Movement beyond four logical pixels starts a drag. A head pat requires two changes of direction and enough travel relative to head width. Hovering near the face, repeated taps, two circles, short idle periods and returning after a long absence can all trigger reactions. Where possible, consecutive reactions avoid the last two clips.
+
+The default blink interval is about 3–7 seconds. At Natural activity, subtle idle gestures occur about every 11–26 seconds, with occasional glances and head tilts. Intervals grow after three minutes without input. Pausing also freezes the behavior clock.
+
+## Possible improvements
+
+- Add search, favorites and recent models to the library. Provide a way to read clipped labels in full.
+- Respect reduced-motion preferences.
+- Add keyboard navigation and a compact, scrollable menu for small viewports and high pixel densities. Web hosts can already provide custom controls.

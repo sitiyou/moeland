@@ -40,7 +40,7 @@ export function modelHost(canvas, menu) {
   }
 
   async function recover() {
-    if (!selected) throw Error("请重新选择模型目录");
+    if (!selected) throw Error("Select the model folder again.");
     const files = selected;
     const pinned = active.parameters().filter(p => p.pinned);
     const paused = active.paused;

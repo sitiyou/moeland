@@ -52,7 +52,7 @@ output.error {color:#a30b36}
   main {padding:0 10px; border-radius:24px}
   h1 {font-size:21px; gap:5px}
   h1 img {width:32px}
-  header {padding:14px 2px}
+  header {padding:14px 2px; flex-wrap:wrap; gap:6px}
   #open {font-size:13px; padding:7px 11px}
   footer {flex-wrap:wrap; justify-content:center; font-size:13px; padding:10px 2px}
 }
@@ -78,7 +78,11 @@ aside option:checked {background:#ffdae4; color:#742143}
 }
 @media (max-width:380px) {
   header h1 img {display:none}
+  #open {font-size:12px; padding:7px 8px}
+  #welcome h2 {font-size:19px}
+  #welcome p {font-size:13px}
   #tools:not([hidden]) {gap:5px}
+  #tools button {padding:6px 9px}
 }
 
 [hidden] {display:none!important}
@@ -95,6 +99,7 @@ aside option:checked {background:#ffdae4; color:#742143}
 #commands button[aria-pressed=true] {color:white; background:var(--berry)}
 .categories,.choice-hint {display:flex; gap:4px; align-items:center}
 .categories button {flex:1}
+.choice-hint button {flex:none}
 .choice-hint {justify-content:space-between; font-size:13px; color:#825b6d; margin:6px 0}
 .choice-grid {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; max-height:218px; overflow:auto; overscroll-behavior:contain; padding:3px}
 .choice-grid button:focus-visible {outline-offset:0}

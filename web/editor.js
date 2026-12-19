@@ -31,7 +31,7 @@ function showParameter() {
   const param = params.find(p => p.id === select.value);
   slider.disabled = !param || param.max === param.min;
   $("reset").disabled = !param;
-  $("limits").textContent = param ? [param.min, param.max].join("  →  ") : "没有匹配项";
+  $("limits").textContent = param ? [param.min, param.max].join("  →  ") : "No matches";
   $("value").value = param ? param.value.toFixed(2) : "—";
   if (!param) return;
   slider.min = param.min;
@@ -59,7 +59,7 @@ function update(reset) {
 
 async function load(files) {
   $("status").className = "";
-  $("status").textContent = "加载中…";
+  $("status").textContent = "Loading…";
   try {
     if (!files) player = undefined;
     const result = await (files ? host.load(files) : host.recover());
@@ -73,7 +73,7 @@ async function load(files) {
     filter();
     render();
     $("welcome").hidden = true;
-    $("status").textContent = name + " · " + params.length + " 项参数";
+    $("status").textContent = name + " · " + params.length + (params.length === 1 ? " parameter" : " parameters");
   } catch (error) { report(error); }
 
 }
@@ -98,8 +98,8 @@ slider.oninput = () => update(false);
 $("reset").onclick = () => update(true);
 
 try {
-  if (!navigator.gpu || !await navigator.gpu.requestAdapter()) throw Error("浏览器无法使用 WebGPU");
+  if (!navigator.gpu || !await navigator.gpu.requestAdapter()) throw Error("WebGPU is unavailable. Use HTTPS or localhost and check hardware acceleration.");
   await init();
   $("open").disabled = false;
-  $("status").textContent = "手动预览 · 模型仅在本机读取";
+  $("status").textContent = "Manual preview · Files stay on this device";
 } catch (error) { report(error); }

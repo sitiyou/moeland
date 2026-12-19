@@ -158,8 +158,8 @@ mod tests {
     #[test]
     fn keeps_texture_indices() {
         assert_eq!(
-            parse("./衣装.moc3").unwrap(),
-            ["衣装.moc3", "b.png", "tex/a.png"]
+            parse("./Café.moc3").unwrap(),
+            ["Café.moc3", "b.png", "tex/a.png"]
         );
     }
 

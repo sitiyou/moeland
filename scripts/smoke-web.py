@@ -75,7 +75,8 @@ def test(page, model, url, parameter):
     page.select_option("#activity", "2")
     page.click("#interactions summary")
     print("Web tap, release, drag and interaction settings passed")
-    neutral = page.locator(".choice-group:visible .choice-grid button", has_text="平常")
+    # The gaze fixture has a neutral expression in slot 2. Labels belong to the model.
+    neutral = page.locator('.choice-group:visible button[value="expression/2"]')
     if neutral.count() and page.evaluate(
         "activePlayer.parameters().some(p => p.id === 'ParamEyeBallX')"
     ):
@@ -103,7 +104,7 @@ def test(page, model, url, parameter):
                 const p = activePlayer;
                 p.preview();
                 p.lookAt(0, 0);
-                p.preview(p.commands().find(c => c.kind === "expression" && c.label === "平常").id);
+                p.preview("expression/2");
                 p.lookAt(x, 0);
                 for (let i = 0; i < 30; ++i) p.advance(1 / 60);
                 p.draw();
@@ -117,7 +118,7 @@ def test(page, model, url, parameter):
         assert difference(frozen, capture()) <= 1, "preview moved the paused portrait"
         page.click("#pause")
         print("Web gaze on panel, canvas and expression preview passed")
-    wardrobe = page.locator(".categories button", has_text="衣装")
+    wardrobe = page.locator(".categories button", has_text="Outfits")
     if wardrobe.count():
         wardrobe.click()
         items = page.locator(".choice-group:visible .choice-grid button")
@@ -148,12 +149,12 @@ def test(page, model, url, parameter):
     initial = capture()
     assert has_portrait(initial), errors
     page.click("#pause")
-    expect(page.locator("#pause")).to_have_text("继续")
+    expect(page.locator("#pause")).to_have_text("Resume")
     count = page.evaluate("submissions")
     page.wait_for_timeout(300)
     assert count == page.evaluate("submissions"), "paused renderer still submitting"
     page.click("#pause")
-    expect(page.locator("#pause")).to_have_text("暂停")
+    expect(page.locator("#pause")).to_have_text("Pause")
     page.click("#menu")
     changed = ImageChops.difference(capture(), initial).convert("L").histogram()
     assert sum(changed[35:]) > 600, "expected visible menu on top of portrait"
