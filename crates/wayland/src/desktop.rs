@@ -30,23 +30,15 @@ pub struct Desktop {
     pub start: Instant,
 }
 impl Desktop {
-    pub fn new(config: Config, path: PathBuf, session: crate::session::Session) -> Result<Self> {
+    pub fn new(
+        config: Config,
+        path: Option<PathBuf>,
+        session: crate::session::Session,
+    ) -> Result<Self> {
         config.interaction.validate()?;
         config.pipewire.validate()?;
         let start = Instant::now();
-        let path = path
-            .canonicalize()
-            .with_context(|| path.display().to_string())?;
-        let library = Library::open(
-            config
-                .library
-                .as_deref()
-                .unwrap_or(path.parent().context("model parent")?),
-        )?;
-        ensure!(
-            library.models.values().any(|p| *p == path),
-            "model outside indexed library"
-        );
+        let (library, path) = Library::startup(&config, path.as_deref())?;
         Ok(Self {
             video: session
                 .pipewire()

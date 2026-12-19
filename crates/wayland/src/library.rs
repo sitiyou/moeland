@@ -24,11 +24,30 @@ pub struct Config {
 }
 impl Config {
     pub fn directory() -> Result<PathBuf> {
-        let base = match env::var_os("XDG_CONFIG_HOME") {
-            Some(dir) => PathBuf::from(dir),
-            None => PathBuf::from(env::var_os("HOME").context("HOME required")?).join(".config"),
-        };
-        Ok(base.join("moeland"))
+        xdg_dir("XDG_CONFIG_HOME", ".config")
+    }
+    fn library_root(&self, selected: Option<&Path>) -> Result<PathBuf> {
+        if let Some(dir) = &self.library {
+            return canonical(dir);
+        }
+
+        let dir = xdg_dir("XDG_DATA_HOME", ".local/share")?.join("models");
+        fs::create_dir_all(&dir)
+            .with_context(|| format!("creating model library {}", dir.display()))?;
+        // Resolve both sides before comparing a linked library with a saved model.
+        let root = canonical(&dir)?;
+        if let Some(path) = selected
+            && !path.starts_with(&root)
+        {
+            let parent = path.parent().context("model parent")?;
+            eprintln!(
+                "Opening a standalone model outside {}. Browsing {}",
+                dir.display(),
+                parent.display()
+            );
+            return Ok(parent.to_path_buf());
+        }
+        Ok(root)
     }
     pub fn read() -> Result<Self> {
         let path = Self::directory()?.join("config.toml");
@@ -40,16 +59,64 @@ impl Config {
     }
 }
 
+fn xdg_dir(variable: &str, default: &str) -> Result<PathBuf> {
+    let base = match env::var_os(variable).filter(|p| !p.is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => PathBuf::from(env::var_os("HOME").context("HOME required")?).join(default),
+    };
+    ensure!(
+        base.is_absolute(),
+        "{variable} must resolve to an absolute path"
+    );
+    Ok(base.join("moeland"))
+}
+
+fn canonical(path: &Path) -> Result<PathBuf> {
+    path.canonicalize()
+        .with_context(|| path.display().to_string())
+}
+
 /// Only inspect manifests while indexing. Textures and animations are opened on selection.
 pub struct Library {
     root: PathBuf,
     pub models: BTreeMap<String, PathBuf>,
 }
 impl Library {
-    pub fn open(root: &Path) -> Result<Self> {
-        let root = root.canonicalize()?;
+    pub fn startup(config: &Config, selected: Option<&Path>) -> Result<(Self, PathBuf)> {
+        let selected = selected.map(canonical).transpose()?;
+        if let Some(path) = &selected {
+            ensure!(
+                path.metadata()?.is_file(),
+                "expected a model file at {}",
+                path.display()
+            );
+        }
+        let root = config.library_root(selected.as_deref())?;
+        let library = Self::open(&root)
+            .with_context(|| format!("indexing model library {}", root.display()))?;
+        let path = match selected {
+            Some(path) => {
+                ensure!(
+                    library.models.values().any(|p| *p == path),
+                    "model outside indexed library {}: {}",
+                    root.display(),
+                    path.display()
+                );
+                path
+            }
+            None => library.models.values().next().cloned().with_context(|| {
+                format!(
+                    "No models in {}. Add a folder with a .model3.json file or pass a manifest path.",
+                    root.display()
+                )
+            })?,
+        };
+        Ok((library, path))
+    }
+
+    fn open(root: &Path) -> Result<Self> {
         let mut models = BTreeMap::new();
-        let mut pending = vec![root.clone()];
+        let mut pending = vec![root.to_path_buf()];
         while let Some(dir) = pending.pop() {
             for entry in fs::read_dir(&dir)? {
                 let e = entry?;
@@ -70,14 +137,17 @@ impl Library {
                 moeland_scene::references(&fs::read(&path)?)
                     .with_context(|| path.display().to_string())?;
                 let id = path
-                    .strip_prefix(&root)?
+                    .strip_prefix(root)?
                     .to_str()
                     .context("non UTF-8 model name")?
                     .to_owned();
                 models.insert(id, path);
             }
         }
-        Ok(Self { root, models })
+        Ok(Self {
+            root: root.to_path_buf(),
+            models,
+        })
     }
     pub fn search(&self, query: &str) -> Vec<&String> {
         let needle = query.to_lowercase();

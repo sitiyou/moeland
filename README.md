@@ -22,11 +22,11 @@ Reactions and outfits depend on the model. Model names and labels appear as supp
 
 Bring a trusted Live2D model folder. Keep the `.model3.json` file, its `.moc3`, textures, and other referenced files together. No models are bundled.
 
-From the repository root, build both desktop tools and replace the example path with your model's manifest.
+Put each character folder in `$XDG_DATA_HOME/moeland/models` (normally `~/.local/share/moeland/models`). From the repository root, build the desktop tools and start moeland.
 
 ```sh
 cargo build --release --locked --bins
-./target/release/moeland "/path/to/character.model3.json"
+./target/release/moeland
 ```
 
 <details>
@@ -40,9 +40,9 @@ Pointer tracking across the whole display uses Wayland cursor position events. m
 
 </details>
 
-Run `./target/release/moeland` again to resume where you left off. moeland remembers each character's outfit and expression, plus placement and zoom per display. Pass `--no-remember` to skip reading and writing the session for one run.
+On first launch, moeland opens the first manifest sorted by relative path. To open a specific model, run `./target/release/moeland "/path/to/character.model3.json"`. Launch without arguments to resume where you left off. moeland remembers each character's outfit and expression, plus placement and zoom per display. Pass `--no-remember` to skip reading and writing the session for one run.
 
-To switch between characters, set `library` to the absolute path of their parent folder in `$XDG_CONFIG_HOME/moeland/config.toml` (normally `~/.config/moeland/config.toml`). Open **Models** in the right-click menu, hover over a portrait for a full preview, then click to switch. The starting model must be inside the library.
+Open **Models** in the right-click menu, hover over a portrait for a full preview, then click to switch. To use an existing library elsewhere, set `library` in [the desktop configuration](docs/desktop.md#set-up-a-library).
 
 If you hide the character or enable click-through, run `./target/release/moelandctl restore` to bring them back.
 

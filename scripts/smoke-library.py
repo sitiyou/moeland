@@ -26,12 +26,12 @@ def check(binary, library, initial):
     assert os.environ["XDG_CONFIG_HOME"] == os.environ["XDG_RUNTIME_DIR"] + "/config"
     config = Path(os.environ["XDG_CONFIG_HOME"]) / "moeland"
     config.mkdir(parents=True)
-    link = config / "models"
+    assert os.environ["XDG_DATA_HOME"] == os.environ["XDG_RUNTIME_DIR"] + "/data"
+    link = Path(os.environ["XDG_DATA_HOME"]) / "moeland/models"
+    link.parent.mkdir(parents=True)
     link.symlink_to(library, target_is_directory=True)
     model = link / (library / initial).resolve(strict=True).relative_to(library)
-    (config / "config.toml").write_text(
-        f'library = "{link}"\nmodel = "{model}"\npaused = true\n'
-    )
+    (config / "config.toml").write_text(f'model = "{model}"\npaused = true\n')
     app = subprocess.Popen([binary])
     try:
         for _ in range(100):

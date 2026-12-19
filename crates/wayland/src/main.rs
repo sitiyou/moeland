@@ -54,7 +54,10 @@ fn main() -> Result<()> {
     ensure!(args.next().is_none(), "expected one model path");
     if arg.as_deref() == Some(std::ffi::OsStr::new("--help")) {
         println!(
-            "moeland [--no-remember] [model.model3.json]   ~/.config/moeland/config.toml\nUse moelandctl --help for control and recovery."
+            "moeland [--no-remember] [model.model3.json]
+Default library: $XDG_DATA_HOME/moeland/models (~/.local/share/moeland/models)
+Configuration:   $XDG_CONFIG_HOME/moeland/config.toml (~/.config/moeland/config.toml)
+Use moelandctl --help for control and recovery."
         );
         return Ok(());
     }
@@ -68,8 +71,7 @@ fn main() -> Result<()> {
     let path = arg
         .map(PathBuf::from)
         .or_else(|| session.model())
-        .or_else(|| config.model.clone())
-        .context("specify a .model3.json or configure model")?;
+        .or_else(|| config.model.clone());
     let mut desktop = Desktop::new(config, path, session)?;
     if desktop.locked {
         server.available()?;

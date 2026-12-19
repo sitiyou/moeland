@@ -4,7 +4,9 @@ Build the desktop tools from the repository root with `cargo build --release --l
 
 ## Set up a library
 
-Start with `moeland /path/to/character.model3.json`. By default the library includes the manifest’s directory and its subdirectories. To browse several characters, create `$XDG_CONFIG_HOME/moeland/config.toml` (usually `~/.config/moeland/config.toml`) and set `library` to their common parent. Use absolute paths. The TOML reader does not expand shell variables.
+Put trusted model folders under `$XDG_DATA_HOME/moeland/models`. When `XDG_DATA_HOME` is empty or unset, the directory is `~/.local/share/moeland/models`. Run `moeland` to browse this library. The app creates the directory if missing and reports its path if no manifests are found. The root may be a symlink to a shared library. The index scans subdirectories and skips symlinks within the library. Run `moelandctl refresh` after adding or removing models.
+
+To use another library or choose a starting character, create `$XDG_CONFIG_HOME/moeland/config.toml` (usually `~/.config/moeland/config.toml`). Both settings are optional. Use absolute paths. The TOML reader does not expand shell variables.
 
 ```toml
 library = "/path/to/models"
@@ -19,7 +21,9 @@ remember = true
 # font = "/path/to/font.ttf"
 ```
 
-The library root can be a symlink to a shared model directory. Run `moelandctl refresh` after adding or removing models. When `library` is configured, the starting model must be in its index. An explicit command-line manifest takes precedence over the last selection, then the configured `model`. The configuration file is optional.
+Startup uses the command-line manifest, then the remembered selection, then the configured `model`. If none is set, moeland opens the first manifest sorted by relative path. A missing or invalid selection produces an error.
+
+An explicit `library` restricts selection to its index. Without that setting, opening a standalone model outside the default library with `moeland /path/to/character.model3.json` browses its containing folder. To return to the full library, open a manifest inside it.
 
 The interface is in English. For model labels, moeland uses a font selected by `fc-match` or the first face in the configured font file. Choose a font covering the characters in your models. Invalid configuration, indexing and loading errors are reported on startup.
 
