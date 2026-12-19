@@ -546,6 +546,9 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
         if commit_input {
             input.commit();
         }
+        // Read the deadline before comparing IDs so an expiry between the
+        // two checks cannot strand a paused preview in poll().
+        let preview_delay = app.controls.catalog.preview_delay();
         // Menu layout and a new alpha mask can change placement after drawing.
         if app.dirty
             || app.origin() != position
@@ -572,12 +575,7 @@ fn run(desktop: &mut Desktop, server: &Server) -> Result<bool> {
                         .busy()
                         .then_some(std::time::Duration::from_millis(16)),
                 )
-                .chain(
-                    app.controls
-                        .catalog
-                        .preview_delay()
-                        .filter(|_| viewer.scene().preview_id().is_none()),
-                )
+                .chain(preview_delay)
                 .chain(desktop.session.delay())
                 .chain(desktop.video.as_ref().and_then(video::Output::delay))
                 .min()

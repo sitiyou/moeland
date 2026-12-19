@@ -12,7 +12,7 @@ The bunny with a bow is moeland’s mascot. The welcome page shows the full illu
 
 ## Choosing a look
 
-The desktop menu and the web **Performance** panel organize choices under **Faces**, **Moves** and **Outfits**. Only categories with content appear. Hover for 180 ms to preview, move away to cancel or click to apply and keep browsing. Touch users can tap directly. Both hosts support pause and resume.
+The desktop menu and the web **Performance** panel organize choices under **Faces**, **Moves** and **Outfits**. Only categories with content appear. The first preview starts after 180 ms. While trying outfits, the current preview stays visible until the pointer rests on another outfit for 80 ms. Leaving a button starts a 120 ms grace period for crossing the gap. If no new outfit is under the pointer, the confirmed look returns. Click to apply immediately and keep browsing. Touch users can tap directly. Both hosts support pause and resume.
 
 The desktop panel shows six rows of two choices. **Models** shows six cards in two rows and starts at the current character. Hover to see the full portrait, then click to load it. Each group remembers its scroll position. Use `moelandctl list` to search the full paths of long names.
 

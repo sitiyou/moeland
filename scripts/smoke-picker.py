@@ -15,7 +15,7 @@ def portrait():
     return Image.open(io.BytesIO(data)).convert("RGB")
 
 
-def input_at(x, y, button=None):
+def input_at(x, y, button=None, *, settle=0.32):
     def seat(command):
         subprocess.run(
             ["swaymsg", "seat seat0 cursor " + command],
@@ -29,7 +29,7 @@ def input_at(x, y, button=None):
         seat(f"press button{button}")
         if button < 4:
             seat(f"release button{button}")
-    time.sleep(0.32)
+    time.sleep(settle)
 
 
 def check(binary, manifest):
@@ -86,6 +86,22 @@ def check(binary, manifest):
         )
         time.sleep(0.35)
         assert ImageChops.difference(exposed(), original).getbbox()
+        # Cross the five-pixel gap between columns with playback paused.
+        # A transient None here would show the committed outfit for a frame.
+        input_at(x + 137, y + 172, settle=0.03)
+        assert ctl("status")["preview"] == outfit
+        input_at(x + 60, y + 172, settle=0)
+        next_outfit = ids("outfit")[2]
+        deadline = time.monotonic() + 1
+        while True:
+            state = ctl("status")
+            assert state["selected"] == start["selected"] and state["paused"]
+            if state["preview"] == next_outfit:
+                break
+            assert state["preview"] == outfit, state["preview"]
+            assert time.monotonic() < deadline, "outfit switch did not fire"
+            time.sleep(0.01)
+        print("Paused outfit handoff across a gap passed")
         restored = at(60, 25)
         assert restored["preview"] is None and restored["elapsed"] == start["elapsed"]
         assert ImageChops.difference(exposed(), original).getbbox() is None
@@ -96,6 +112,10 @@ def check(binary, manifest):
             and applied["paused"]
         )
         assert ImageChops.difference(exposed(), original).getbbox()
+        confirmed = exposed()
+        assert at(60, 172)["preview"] == next_outfit
+        assert at(60, 25)["preview"] is None
+        assert ImageChops.difference(exposed(), confirmed).getbbox() is None
         at(225, 366, 1)
         at(42, 62, 1)
         selected = at(60, 134, 1)

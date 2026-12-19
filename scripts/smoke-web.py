@@ -131,6 +131,23 @@ def test(page, model, url, parameter):
             page.wait_for_timeout(500)
             expect(item).to_have_attribute("aria-pressed", "false")
             assert difference(frozen, capture()) > 8, "hover did not change portrait"
+            # Observe every preview change, including any one-frame rollback.
+            page.evaluate("""() => {
+                const preview = activePlayer.preview;
+                window.previewLog = [];
+                activePlayer.preview = function(id) {
+                    previewLog.push(id ?? null);
+                    return preview.call(this, id);
+                };
+            }""")
+            left = items.nth(2)
+            box = left.bounding_box()
+            page.mouse.move(box["x"] + box["width"] + 2, box["y"] + box["height"] / 2)
+            page.wait_for_timeout(30)
+            left.hover()
+            page.wait_for_function("previewLog.includes('outfit/2')", timeout=2000)
+            assert page.evaluate("previewLog") == ["outfit/2"]
+            page.evaluate("delete activePlayer.preview")
             wardrobe.hover()
             page.wait_for_timeout(200)
             assert difference(frozen, capture()) <= 1, (
@@ -139,6 +156,12 @@ def test(page, model, url, parameter):
             item.click()
             expect(item).to_have_attribute("aria-pressed", "true")
             assert difference(frozen, capture()) > 8, "click did not change outfit"
+            confirmed = capture()
+            left.hover()
+            page.wait_for_timeout(250)
+            wardrobe.hover()
+            page.wait_for_timeout(200)
+            assert difference(confirmed, capture()) <= 1, "lost confirmed outfit"
             page.locator(".choice-group:visible .choice-hint button").click()
             assert difference(frozen, capture()) <= 1, "outfit reset failed"
             page.click("#pause")

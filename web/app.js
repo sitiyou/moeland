@@ -9,6 +9,12 @@ const open = byId("open");
 const folder = byId("folder");
 let viewer;
 
+const hoverDelay = 180;
+const outfitSwitchDelay = 80;
+const outfitLeaveDelay = 120;
+let hoverTimer;
+let previewedOutfit;
+
 let pending = 0;
 let previous;
 let visible = true;
@@ -95,7 +101,7 @@ async function load(files) {
     const result = await (files ? host.load(files) : host.recover());
     stop();
     viewer = result.player;
-    clearTimeout(hoverTimer);
+    clearHover();
     setupPanel();
     setupInteractions();
     resize();
@@ -113,7 +119,11 @@ folder.onchange = () => {
   folder.value = "";
   load(files);
 };
-window.addEventListener("pagehide", e => { clearTimeout(hoverTimer); stop(); if (!e.persisted) host.dispose(); });
+window.addEventListener("pagehide", e => {
+  cancelPreview();
+  stop();
+  if (!e.persisted) host.dispose();
+});
 window.addEventListener("pageshow", wake);
 
 function bind(element, type, handler) {
@@ -223,7 +233,6 @@ function inspect(now = Infinity) {
   }));
 }
 
-let hoverTimer;
 let selectedIds;
 let choices = [];
 let motionSelected = false;
@@ -240,11 +249,40 @@ function syncChoices() {
   }
 }
 
-function cancelPreview() {
+function clearHover() {
   clearTimeout(hoverTimer);
+  previewedOutfit = undefined;
+}
+
+function cancelPreview() {
+  clearHover();
   try {
     if (viewer?.preview()) draw();
   } catch (error) { report(error); }
+}
+
+function enterChoice(item, event) {
+  if (event.pointerType === "touch" || event.buttons) return;
+  clearTimeout(hoverTimer);
+  if (item.value === previewedOutfit) return;
+  hoverTimer = setTimeout(() => {
+    if (!item.matches(":hover")) return cancelPreview();
+    try {
+      const changed = viewer.preview(item.value);
+      previewedOutfit = item.dataset.kind === "outfit" ? item.value : undefined;
+      if (changed) draw();
+    } catch (error) {
+      cancelPreview();
+      report(error);
+    }
+  }, previewedOutfit ? outfitSwitchDelay : hoverDelay);
+}
+
+function leaveChoice() {
+  // Crossing the gutter should not expose the committed outfit.
+  clearTimeout(hoverTimer);
+  if (previewedOutfit) hoverTimer = setTimeout(cancelPreview, outfitLeaveDelay);
+  else cancelPreview();
 }
 
 function setupPanel() {
@@ -259,8 +297,8 @@ function setupPanel() {
     const b = document.createElement("button");
     b.textContent = text;
     b.onclick = () => {
-      clearTimeout(hoverTimer);
-      try { action(); } catch (error) { report(error); }
+      clearHover();
+      try { action(); } catch (error) { cancelPreview(); report(error); }
     };
     return b;
   }
@@ -298,16 +336,8 @@ function setupPanel() {
       item.value = command.id;
       item.dataset.kind = kind;
       item.title = command.label;
-      item.onpointerenter = e => {
-        if (e.pointerType === "touch" || e.buttons) return;
-        clearTimeout(hoverTimer);
-        hoverTimer = setTimeout(() => {
-          try {
-            if (item.matches(":hover") && viewer.preview(command.id)) draw();
-          } catch (error) { report(error); }
-        }, 180);
-      };
-      item.onpointerleave = cancelPreview;
+      item.onpointerenter = event => enterChoice(item, event);
+      item.onpointerleave = leaveChoice;
       choices.push(item);
       grid.append(item);
     }

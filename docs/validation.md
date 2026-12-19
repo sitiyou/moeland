@@ -100,7 +100,7 @@ uv run --no-project --with playwright --with pillow python scripts/smoke-scale.p
 
 At 161% zoom in a 1280 × 1000 session, SetA Model01’s canvas started at (−186, −16) and the skirt ended at x = 344. Silhouette-based placement moved the panel from x = 498 to x = 360, reducing the gap from 154 to 16 logical pixels. The picker test allows small differences from mask sampling and translucent edges and checks that previews keep the panel steady.
 
-SetA Model02 had 24 expressions, 89 motions and 10 outfits. The test covered paused outfit preview, pixel restoration on leave, selection, expression changes, row scrolling and restoration of the motion list position. The browser test also checks reset and narrow-screen panel placement.
+SetA Model02 had 24 expressions, 89 motions and 10 outfits. The test covered paused outfit preview, pixel restoration on leave, selection, expression changes, row scrolling and restoration of the motion list position. The desktop and browser tests now also cross the gap between two outfit buttons while paused, check that the previous preview stays visible until the next one takes over, and compare the restored image with the last confirmed outfit. The browser test also checks reset and narrow-screen panel placement.
 
 ```bash
 scripts/sway-test.sh uv run --no-project --with pillow python scripts/smoke-picker.py /path/to/model.model3.json

@@ -143,7 +143,7 @@ In `moelandctl status`, `canvas` and `canvas_origin` describe the full canvas. `
 
 **Faces**, **Moves** and **Outfits** list up to 12 items per page. Scroll by row or drag the scrollbar. Clicking keeps the panel open and highlights the selection. Reopening remembers the last category and scroll position.
 
-Hover for 180 ms to preview. Moving away restores playback. Clicking continues a motion already in preview. While paused, previews still work, selecting a motion samples its midpoint and choosing an expression skips the fade. **Reset** clears one category. Status includes `selected` for confirmed choices, `preview` for the temporary command ID and `menu` for logical bounds `[x, y, width, height]`. Inactive previews and closed menus report `null`.
+Hover for 180 ms to start a preview. Move between outfits to try the next one after 80 ms without flashing the confirmed look. Leaving the outfit buttons for 120 ms restores the last confirmed outfit. Other previews end on pointer leave. Clicking continues a motion already in preview. While paused, previews still work, selecting a motion samples its midpoint and choosing an expression skips the fade. **Reset** clears one category. Status includes `selected` for confirmed choices, `preview` for the temporary command ID and `menu` for logical bounds `[x, y, width, height]`. Inactive previews and closed menus report `null`.
 
 Models with `Waifuland.Outfits` and `ParamOutfit` can change outfits in place. **Reset** selects the first outfit. Use `moelandctl commands` to inspect labels and IDs, `moelandctl play outfit/1` for the second outfit and `moelandctl stop outfit` to reset.
 

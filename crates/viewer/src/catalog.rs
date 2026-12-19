@@ -8,7 +8,45 @@ const ROWS: usize = 6;
 const BLUSH: Color32 = Color32::from_rgb(255, 228, 235);
 const FAINT: Color32 = Color32::from_rgb(255, 240, 242);
 const MUTED: Color32 = Color32::from_rgb(130, 91, 109);
-const DELAY: Duration = Duration::from_millis(180);
+const HOVER_DELAY: Duration = Duration::from_millis(180);
+const OUTFIT_SWITCH: Duration = Duration::from_millis(80);
+const OUTFIT_LEAVE: Duration = Duration::from_millis(120);
+
+#[derive(Default)]
+struct HoverPreview {
+    target: Option<usize>,
+    held: Option<usize>,
+    deadline: Option<Instant>,
+}
+
+impl HoverPreview {
+    fn visible(&self, now: Instant) -> Option<usize> {
+        if self.deadline.is_some_and(|at| now < at) {
+            self.held
+        } else {
+            self.target
+        }
+    }
+
+    fn point_at(&mut self, target: Option<usize>, outfits: bool, now: Instant) {
+        if self.target == target {
+            return;
+        }
+        // Keep the last visible outfit through gaps and skipped buttons.
+        let held = if outfits { self.visible(now) } else { None };
+        let delay = match (held, target) {
+            (a, b) if a == b => None,
+            (None, Some(_)) => Some(HOVER_DELAY),
+            (Some(_), Some(_)) => Some(OUTFIT_SWITCH),
+            (_, None) => Some(OUTFIT_LEAVE),
+        };
+        *self = Self {
+            target,
+            held,
+            deadline: delay.map(|delay| now + delay),
+        };
+    }
+}
 
 #[derive(Default)]
 pub struct Catalog {
@@ -17,7 +55,7 @@ pub struct Catalog {
     active: usize,
     pending: Option<Vec<String>>,
     selected: Vec<String>,
-    hover: Option<(usize, Instant)>,
+    hover: HoverPreview,
     blocked: Option<usize>,
     pub repaint: bool,
     error: Option<String>,
@@ -142,7 +180,7 @@ impl Catalog {
                 current_model: None,
             });
             self.repaint = true;
-            self.hover = None;
+            self.hover = HoverPreview::default();
             self.blocked = None;
             return None;
         }
@@ -151,7 +189,7 @@ impl Catalog {
 
     pub fn home(&mut self) {
         self.assigning = None;
-        self.hover = None;
+        self.hover = HoverPreview::default();
         self.blocked = None;
         self.error = None;
     }
@@ -168,20 +206,17 @@ impl Catalog {
     }
 
     pub fn report_error(&mut self, message: String) {
-        self.blocked = self.hover.take().map(|(idx, _)| idx).or(self.blocked);
+        self.blocked = self.hover.target.or(self.blocked);
+        self.hover = HoverPreview::default();
         self.error = Some(message);
     }
 
     pub fn preview_delay(&self) -> Option<Duration> {
-        let (_, since) = self.hover?;
-        Some(DELAY.saturating_sub(since.elapsed()))
+        self.hover.deadline?.checked_duration_since(Instant::now())
     }
 
     pub fn preview_id(&self) -> Option<&str> {
-        let (i, since) = self.hover?;
-        if since.elapsed() < DELAY {
-            return None;
-        }
+        let i = self.hover.visible(Instant::now())?;
         self.assigning
             .as_ref()
             .or_else(|| self.groups.get(self.active))?
@@ -207,8 +242,9 @@ impl Catalog {
             } else {
                 (g.row + amount).min(g.max_row())
             };
+            self.hover
+                .point_at(None, g.kind == Some("outfit"), Instant::now());
         }
-        self.hover = None;
         self.blocked = None;
         self.error = None;
         true
@@ -288,6 +324,7 @@ impl Catalog {
             }
         }
         let mut hover = None;
+        let mut outfits = false;
         if let Some(group) = self
             .assigning
             .as_ref()
@@ -298,6 +335,7 @@ impl Catalog {
             let max_row = group.max_row();
             let mut row = group.row;
             let kind = group.kind;
+            outfits = kind == Some("outfit");
             let rows = group.rows();
             let first = group.visible().start;
             let last = group.visible().end;
@@ -457,8 +495,10 @@ impl Catalog {
         if hover == self.blocked {
             hover = None;
         }
-        if self.hover.map(|v| v.0) != hover {
-            self.hover = hover.map(|idx| (idx, Instant::now()));
+        if self.pending.is_some() {
+            self.hover = HoverPreview::default();
+        } else {
+            self.hover.point_at(hover, outfits, Instant::now());
         }
         p.line_segment(
             [min + vec2(15., 342.), min + vec2(273., 342.)],
@@ -544,6 +584,51 @@ fn portrait(p: &egui::Painter, rect: Rect, texture: &egui::TextureHandle, full: 
 #[cfg(test)]
 mod tests {
     use super::super::Controls;
+    use super::{Duration, HoverPreview, Instant};
+
+    #[test]
+    fn outfits_hold_through_gaps_and_skipped_items() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut preview = HoverPreview::default();
+        preview.point_at(Some(1), true, start);
+        assert_eq!(preview.visible(at(179)), None);
+        assert_eq!(preview.visible(at(180)), Some(1));
+
+        preview.point_at(None, true, at(200));
+        preview.point_at(Some(2), true, at(290));
+        preview.point_at(Some(3), true, at(340));
+        preview.point_at(Some(3), true, at(400));
+        assert_eq!(preview.visible(at(419)), Some(1));
+        assert_eq!(preview.visible(at(420)), Some(3));
+
+        preview.point_at(None, true, at(430));
+        preview.point_at(Some(3), true, at(470));
+        assert_eq!(preview.deadline, None);
+        assert_eq!(preview.visible(at(600)), Some(3));
+        preview.point_at(None, true, at(610));
+        assert_eq!(preview.visible(at(729)), Some(3));
+        assert_eq!(preview.visible(at(730)), None);
+    }
+
+    #[test]
+    fn early_leave_cancels_and_other_categories_do_not_hold() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut preview = HoverPreview::default();
+        preview.point_at(Some(1), true, start);
+        preview.point_at(None, true, at(100));
+        assert_eq!(preview.visible(at(200)), None);
+        assert_eq!(preview.deadline, None);
+
+        preview.point_at(Some(1), false, at(210));
+        assert_eq!(preview.visible(at(390)), Some(1));
+        preview.point_at(Some(2), false, at(400));
+        assert_eq!(preview.visible(at(410)), None);
+        assert_eq!(preview.visible(at(580)), Some(2));
+        preview.point_at(None, false, at(590));
+        assert_eq!(preview.visible(at(590)), None);
+    }
 
     #[test]
     fn model_cards_request_only_the_visible_rows_and_never_play_clips() {
