@@ -18,16 +18,15 @@ You can also bring your companion into OBS as a transparent video source or [try
 
 Reactions and outfits depend on the model. Model names and labels appear as supplied by the creator. Open **More → Interaction settings** to turn individual gestures on or off and choose how active your companion is. Under **Customize interactions**, you can give a gesture a specific expression or motion.
 
-## Start on Wayland
+## Install with Cargo
 
-Bring a trusted Live2D model folder. Keep the `.model3.json` file, its `.moc3`, textures, and other referenced files together. No models are bundled.
-
-Put each character folder in `$XDG_DATA_HOME/moeland/models` (normally `~/.local/share/moeland/models`). From the repository root, build the desktop tools and start moeland.
+On Linux, install the Wayland desktop companion (`moeland`) and its command-line controller (`moelandctl`) together from GitHub.
 
 ```sh
-cargo build --release --locked --bins
-./target/release/moeland
+cargo install --locked --git https://github.com/sitiyou/moeland.git moeland
 ```
+
+Make sure Cargo's binary directory (usually `~/.cargo/bin`) is on your `PATH`. Run the same command again to update.
 
 <details>
 <summary>Build and desktop requirements</summary>
@@ -40,25 +39,35 @@ Pointer tracking across the whole display uses Wayland cursor position events. m
 
 </details>
 
-On first launch, moeland opens the first manifest sorted by relative path. To open a specific model, run `./target/release/moeland "/path/to/character.model3.json"`. Launch without arguments to resume where you left off. moeland remembers each character's outfit and expression, plus placement and zoom per display. Pass `--no-remember` to skip reading and writing the session for one run.
+## Start on Wayland
+
+Bring a trusted Live2D model folder. Keep the `.model3.json` file, its `.moc3`, textures, and other referenced files together. No models are bundled.
+
+Put each character folder in `$XDG_DATA_HOME/moeland/models` (normally `~/.local/share/moeland/models`), then run `moeland`. To open a specific model, pass its manifest path.
+
+```sh
+moeland "/path/to/character.model3.json"
+```
+
+On first launch without a path, moeland opens the first manifest sorted by relative path. Run `moeland` again to resume where you left off. moeland remembers each character's outfit and expression, plus placement and zoom per display. Pass `--no-remember` to skip reading and writing the session for one run.
 
 Open **Models** in the right-click menu, hover over a portrait for a full preview, then click to switch. To use an existing library elsewhere, set `library` in [the desktop configuration](docs/desktop.md#set-up-a-library).
 
-If you hide the character or enable click-through, run `./target/release/moelandctl restore` to bring them back.
+If you hide the character or enable click-through, run `moelandctl restore` to bring them back.
 
 ## Stream with OBS
 
 1. Install [obs-pwvideo](https://github.com/hoshinolina/obs-pwvideo) for OBS.
-2. Run `./target/release/moelandctl pipewire on` while moeland is running.
+2. Run `moelandctl pipewire on` while moeland is running.
 3. In OBS, add a **PipeWire Video** source and select **moeland**.
 
 Your audience sees the character with a transparent background. You can move or zoom the desktop companion without changing the shot. Menus and outfit previews stay off the video feed.
 
-Output is off on first launch. After that, moeland remembers your last choice. While it's on, other authorized clients in the same PipeWire session can read the feed. Run `./target/release/moelandctl pipewire off` to stop sharing.
+Output is off on first launch. After that, moeland remembers your last choice. While it's on, other authorized clients in the same PipeWire session can read the feed. Run `moelandctl pipewire off` to stop sharing.
 
 ## Try it in a browser
 
-Build the WebAssembly demo with Rust and serve it locally with Python 3.
+From a local checkout of this repository, build the WebAssembly demo with Rust and serve it locally with Python 3.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -69,6 +78,8 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory web
 Open the [demo](http://127.0.0.1:8080/) in a WebGPU browser. Choose **Open model folder** and select a folder containing one `.model3.json`. The demo reads the files locally. Open **Performance** to try expressions and gestures, or use the [parameter editor](http://127.0.0.1:8080/editor.html) to explore individual controls.
 
 ## For developers
+
+From the repository root, run `cargo install --locked --path crates/wayland` to install both desktop tools from your checkout. To build them in `target/release/` without installing, run `cargo build --release --locked --bins`.
 
 moeland uses Rust and [Ayagami](https://github.com/AyagamiDev/ayagami) to drive and render models. Embed a character in your own canvas with `Moeland.create` for WebGPU or `Moeland.createWebGL` for WebGL 2. The demo uses WebGPU. Use trusted models only, as malformed MOC3 files can crash the parser.
 

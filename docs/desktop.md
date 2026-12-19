@@ -1,6 +1,6 @@
 # Wayland desktop guide
 
-Build the desktop tools from the repository root with `cargo build --release --locked --bins`. Run `target/release/moeland` and control it with `target/release/moelandctl`. The examples below assume both are on your PATH.
+[Install the desktop tools with Cargo](../README.md#install-with-cargo). The examples below assume both `moeland` and `moelandctl` are on your `PATH`.
 
 ## Set up a library
 
@@ -158,16 +158,15 @@ Ayagami renders the default pose with transparent margins trimmed. Only visible 
 ## Command line
 
 ```sh
-ctl=target/release/moelandctl
-"$ctl" status
-"$ctl" list 'Sample'
-"$ctl" load 'Sample/Sample.model3.json'
-"$ctl" commands
-"$ctl" play motion/Idle/0 1
-"$ctl" stop motion
-"$ctl" lock
-"$ctl" hide
-"$ctl" restore
+moelandctl status
+moelandctl list 'Sample'
+moelandctl load 'Sample/Sample.model3.json'
+moelandctl commands
+moelandctl play motion/Idle/0 1
+moelandctl stop motion
+moelandctl lock
+moelandctl hide
+moelandctl restore
 ```
 
 | Command | Effect |
