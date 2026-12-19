@@ -6,6 +6,8 @@ Bring a favorite character along while you work. They follow your pointer, react
 
 You can also bring your companion into OBS as a transparent video source or [try them in a browser](#try-it-in-a-browser).
 
+![A companion in pink pajamas beside the moeland model picker on the left, with the same character appearing independently in the OBS preview on the right.](docs/images/moeland-obs.webp)
+
 ## Meet your companion
 
 | Try this | What happens |
