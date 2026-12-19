@@ -7,7 +7,7 @@ publish.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 anyhow.workspace = true
-wgpu.workspace = true
+wgpu = { workspace = true, features = ["webgl"] }
 moeland-scene.workspace = true
 moeland-viewer.workspace = true
 wasm-bindgen = "0.2"

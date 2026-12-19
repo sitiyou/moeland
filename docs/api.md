@@ -17,7 +17,7 @@
 - 使用 Rust 2024 和 Cargo workspace。锁定 Ayagami 与 ayagami-render 0.2.0、egui 与 egui-wgpu 0.35.0。两条渲染路径使用同一个 wgpu 29 设备。升级时先查 `cargo tree -d`，再跑两端测试。
 - 桌面用 wayland-client 与 wayland-protocols-wlr 直接绑定 [layer-shell](https://wayland.app/protocols/wlr-layer-shell-unstable-v1)。先提交空表面，等待 configure 并确认，再创建 Vulkan 呈现链。原生句柄只在桌面入口转换，GPU Surface 早于 Wayland 对象释放。用 rustix 的 poll 同时等待 Wayland 连接与 Unix socket。
 - egui 允许在同一目标上附加一次 UI 绘制。对当前小菜单，接入成本主要是指针坐标和重绘。iced 与 Slint 可以在独立设置窗口阶段按输入法、键盘导航、无障碍、主题和 GPU 共用能力重新评估。当前没有 GTK、外部菜单程序或 WebView。ayagami-render 的依赖树含 winit，moeland 自己不启动 winit 事件循环。
-- 桌面与网页分别显式要求 Vulkan、WebGPU。两端使用预乘透明度与 RGBA8/BGRA8 Unorm。WebGL2、软件渲染等后端需要单独的测试与选择入口。
+- 桌面要求 Vulkan。网页用 `Moeland.create` 显式选择 WebGPU，或以相同参数调用 `Moeland.createWebGL` 选择 WebGL 2。两者均使用 RGBA8/BGRA8 Unorm，WebGL 2 使用画布上下文的透明度设置。创建失败会向调用方报错，不会自动切换后端。切换时请换用新画布。
 - 参考 [Ayagami 的支持列表](https://github.com/AyagamiDev/ayagami#status) 和本地已锁定的版本。驱动、渲染与物理由 Ayagami 提供，动作、表情和部件混合在 scene 层实现。
 
 ## Rust 调用
@@ -125,4 +125,5 @@ player.bindReaction("happy");
 - `reaction` 表示临时回应，`parameters()` 增加 `layers.interaction`。切换网页模型时重设绑定，网页示例不将绑定写入磁盘。
 - `FileReferences.MoelandInteraction` 引用 JSON 对象。`labels` 将命令 ID 映射到原始名称或中日双语标签。`reactions` 将[事件名](desktop.md#互动设置)映射到非空的动作或表情 ID 数组。`eyes` 列出参与眼部定位的参数 ID。文件一经声明就必须提供，路径与其他资源采用相同的校验。无声明时支持原生头、脸、身体命中区和对应 Tap 动作组，也可直接用参数产生回应。
 - 优先使用已声明的命中网格，其余位置按当前姿势的眼部网格估算头顶与脸颊。无可用眼部网格时按完整可见网格的比例估计。桌面先经过透明度输入区域，网页使用三角形，纹理透明边缘可能有误差。
+- 开启自然待机时，若 `motion/Idle/0` 声明循环播放，Moeland 会持续采样其中以 `ParamIdle` 开头的参数曲线。耳朵、尾巴等独立部件可用这类专用参数。视线、呼吸和部件透明度仍由原有逻辑控制。关闭待机、打开面板或手动播放动作时暂停采样。
 - 临时回应只驱动脸部、头部、身体等相关参数，避免舞台平移、衣装和部件开关。普通回应最长 3 秒，待机片段最长 6 秒，循环片段也只采样一次。绑定完整长动作时只会看到其中一段。手动演出仍可完整播放。

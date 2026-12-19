@@ -68,9 +68,15 @@ impl<'a> Viewer<'a> {
             })
             .await
             .context("no compatible GPU")?;
+        let webgl = cfg!(target_arch = "wasm32") && adapter.get_info().backend == wgpu::Backend::Gl;
+        let limits = if webgl {
+            wgpu::Limits::downlevel_webgl2_defaults()
+        } else {
+            wgpu::Limits::default()
+        };
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
-                required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
+                required_limits: limits.using_resolution(adapter.limits()),
                 ..Default::default()
             })
             .await?;
@@ -97,8 +103,11 @@ impl<'a> Viewer<'a> {
                 )
             })
             .context("no RGBA8/BGRA8 presentation format")?;
-        config.alpha_mode = wgpu::CompositeAlphaMode::PreMultiplied;
-        // wgpu's web backend accepts premultiplied canvas alpha but only advertises opaque.
+        // WebGL 2 uses canvas context alpha and requires the surface default.
+        // WebGPU accepts premultiplied alpha despite advertising only opaque.
+        if !webgl {
+            config.alpha_mode = wgpu::CompositeAlphaMode::PreMultiplied;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         ensure!(
             caps.alpha_modes.contains(&config.alpha_mode),

@@ -499,6 +499,23 @@ impl Playback {
         self.motion.selected.is_some() || self.motion.age < self.motion.release as f64
     }
 
+    // Only dedicated idle channels opt into continuous playback. The rest of
+    // the clip (including gaze, blinks and part opacity) stays manual.
+    pub fn sample_idle(&self, index: usize, time: f32, params: &[Parameter], values: &mut [f32]) {
+        let Content::Motion(channels) = &self.clips[index].content else {
+            unreachable!()
+        };
+        for c in channels {
+            if matches!(c.blend, Blend::Overwrite)
+                && params
+                    .get(c.index)
+                    .is_some_and(|p| p.id.starts_with("ParamIdle"))
+            {
+                values[c.index] = c.track.sample(time);
+            }
+        }
+    }
+
     // Reactions sample a single pass of a shared clip, including authored loops.
     // Only drive the face and body. Never change outfit, opacity or stage position.
     pub fn react(
@@ -607,6 +624,67 @@ impl Playback {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn continuous_idle_preserves_gaze_and_parts_and_respects_controls() {
+        use crate::interaction::{Behavior, Profile};
+        let params = ["ParamIdleTail", "ParamEyeBallX"]
+            .map(|id| Parameter::new(id.into(), -1., 1., 0.).unwrap());
+        let curve: crate::motion::Curve =
+            assets::parse(br#"{"Target":"Parameter","Id":"ParamIdleTail","Segments":[0,0,0,1,1]}"#)
+                .unwrap();
+        let track = Arc::new(curve.segments);
+        let mut playback = Playback::default();
+        playback.push(
+            Command {
+                id: "motion/Idle/0".into(),
+                label: "Idle".into(),
+                kind: "motion",
+                duration: Some(1.),
+                looping: true,
+            },
+            Clip {
+                content: Content::Motion(
+                    (0..3)
+                        .map(|index| Channel {
+                            index,
+                            track: track.clone(),
+                            blend: Blend::Overwrite,
+                            fade_in: 0.,
+                            fade_out: 0.,
+                        })
+                        .collect(),
+                ),
+                fade_in: 0.,
+                fade_out: 0.,
+            },
+        );
+        let mut behavior = Behavior::default();
+        behavior
+            .load(
+                Arc::make_mut(&mut playback.commands).as_mut_slice(),
+                Profile::default(),
+                vec![],
+            )
+            .unwrap();
+        behavior.enable(Default::default(), 42).unwrap();
+        let sample = |b: &mut Behavior, p: &Playback| {
+            let mut values = [0., 0.6, 1.];
+            b.step(0.25, p, &params, &mut values);
+            values
+        };
+        for v in [0.25, 0.5, 0.75, 0., 0.25] {
+            assert_eq!(sample(&mut behavior, &playback), [v, 0.6, 1.]);
+        }
+        behavior.settings.idle = false;
+        assert_eq!(sample(&mut behavior, &playback)[0], 0.);
+        behavior.settings.idle = true;
+        behavior.block(true);
+        assert_eq!(sample(&mut behavior, &playback)[0], 0.);
+        behavior.block(false);
+        playback.motion.selected = Some(0);
+        assert_eq!(sample(&mut behavior, &playback)[0], 0.);
+    }
+
     #[test]
     fn expression_priority_interruption_and_wardrobe() {
         let mut p = Playback {

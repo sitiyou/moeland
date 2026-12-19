@@ -60,10 +60,49 @@ impl Moeland {
         builtin_menu: bool,
         bundle: Option<Vec<Uint8Array>>,
     ) -> Result<Moeland, JsError> {
+        Self::create_backend(
+            canvas,
+            moc,
+            textures,
+            builtin_menu,
+            bundle,
+            wgpu::Backends::BROWSER_WEBGPU,
+        )
+        .await
+    }
+
+    /// Explicit WebGL 2 surface. No adapter retry or renderer substitution.
+    #[wasm_bindgen(js_name = createWebGL)]
+    pub async fn create_webgl(
+        canvas: HtmlCanvasElement,
+        moc: Vec<u8>,
+        textures: Vec<Uint8Array>,
+        builtin_menu: bool,
+        bundle: Option<Vec<Uint8Array>>,
+    ) -> Result<Moeland, JsError> {
+        Self::create_backend(
+            canvas,
+            moc,
+            textures,
+            builtin_menu,
+            bundle,
+            wgpu::Backends::GL,
+        )
+        .await
+    }
+
+    async fn create_backend(
+        canvas: HtmlCanvasElement,
+        moc: Vec<u8>,
+        textures: Vec<Uint8Array>,
+        builtin_menu: bool,
+        bundle: Option<Vec<Uint8Array>>,
+        backends: wgpu::Backends,
+    ) -> Result<Moeland, JsError> {
         let size = [canvas.width(), canvas.height()];
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::BROWSER_WEBGPU,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
+            backends,
+            ..wgpu::InstanceDescriptor::new_with_display_handle(Box::new(BrowserDisplay))
         });
         let surface = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas))?;
         let bundle = bundle.map(|b| b.iter().map(Uint8Array::to_vec).collect::<Vec<_>>());
@@ -367,5 +406,15 @@ impl Moeland {
             .scene_mut()
             .pose_mut()
             .block_interactions(self.panel || self.controls.is_open());
+    }
+}
+
+// wgpu-core requests an explicit display for a WebGL canvas. The web
+// display has no borrowed native state.
+#[derive(Debug)]
+struct BrowserDisplay;
+impl wgpu::rwh::HasDisplayHandle for BrowserDisplay {
+    fn display_handle(&self) -> Result<wgpu::rwh::DisplayHandle<'_>, wgpu::rwh::HandleError> {
+        Ok(wgpu::rwh::DisplayHandle::web())
     }
 }

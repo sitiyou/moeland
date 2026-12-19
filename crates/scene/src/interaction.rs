@@ -106,6 +106,8 @@ pub(crate) struct Behavior {
     holding: bool,
     silence: f32,
     next_idle: f32,
+    idle_loop: Option<(usize, f32)>,
+    idle_time: f64,
     taps: u8,
     mood: f32,
     orbit: f32,
@@ -136,6 +138,9 @@ impl Behavior {
         profile: Profile,
         areas: Vec<Area>,
     ) -> Result<()> {
+        self.idle_loop = commands.iter().enumerate().find_map(|(i, cmd)| {
+            (cmd.id == "motion/Idle/0" && cmd.looping).then_some((i, cmd.duration?))
+        });
         self.eyes = profile.eyes;
         for (id, label) in profile.labels {
             ensure!(!label.trim().is_empty(), "empty interaction label for {id}");
@@ -442,6 +447,12 @@ impl Behavior {
         if playback.manual_motion() {
             self.cancel();
             return;
+        }
+        if self.settings.idle
+            && let Some((index, duration)) = self.idle_loop
+        {
+            self.idle_time = (self.idle_time + f64::from(dt)) % f64::from(duration);
+            playback.sample_idle(index, self.idle_time as f32, params, values);
         }
         self.silence += dt;
         self.orbit_age += dt;
