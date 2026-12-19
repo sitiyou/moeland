@@ -57,6 +57,18 @@ Open **Models** in the right-click menu, hover over a portrait for a full previe
 
 If you hide the character or enable click-through, run `moelandctl restore` to bring them back.
 
+### Convert E-mote PSB to MOC3
+
+[psb2moc3](https://github.com/sitiyou/psb2moc3) converts supported E-mote PSB v2–v4 models to Cubism MOC3 v5. For a standalone file named `character.psb`, install [uv](https://docs.astral.sh/uv/) and run these commands from the folder containing the file.
+
+```sh
+uvx --python 3.15 --from git+https://github.com/sitiyou/psb2moc3.git \
+  psb2moc3 convert character.psb --out out/character
+moeland --no-remember out/character/character.model3.json
+```
+
+To keep the character, copy the entire `out/character` folder into your model library. For models split across several files or outfits, see the [psb2moc3 guide](https://github.com/sitiyou/psb2moc3#readme) (in Chinese).
+
 ## Stream with OBS
 
 1. Install [obs-pwvideo](https://github.com/hoshinolina/obs-pwvideo) for OBS.
@@ -83,6 +95,11 @@ Open the [demo](http://127.0.0.1:8080/) in a WebGPU browser. Choose **Open model
 
 From the repository root, run `cargo install --locked --path crates/wayland` to install both desktop tools from your checkout. To build them in `target/release/` without installing, run `cargo build --release --locked --bins`.
 
-moeland uses Rust and [Ayagami](https://github.com/AyagamiDev/ayagami) to drive and render models. Embed a character in your own canvas with `Moeland.create` for WebGPU or `Moeland.createWebGL` for WebGL 2. The demo uses WebGPU. Use trusted models only, as malformed MOC3 files can crash the parser.
+moeland is written in Rust. Embed a character in your own canvas with `Moeland.create` for WebGPU or `Moeland.createWebGL` for WebGL 2. The demo uses WebGPU. Use trusted models only, as malformed MOC3 files can crash the parser.
 
 [Desktop settings and commands](docs/desktop.md) · [Embedding and API](docs/api.md) · [Testing](docs/validation.md) · [Design](docs/design.md) · [Roadmap](docs/plan.md)
+
+## Credits
+
+- [Waifuland](https://github.com/shinkuan/Waifuland) by shinkuan inspired moeland’s Wayland overlay and desktop controls.
+- [Ayagami](https://github.com/AyagamiDev/ayagami) by Hoshino Lina and contributors powers model rendering and physics on both Wayland and the web.
