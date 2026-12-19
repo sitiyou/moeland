@@ -1,15 +1,15 @@
 """Exercise desktop session persistence on a private 1280x900 Sway output."""
 
+import argparse
 import json
 import os
 import subprocess as sp
-import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
 
-def check(binary, library):
+def check(binary, library, primary, secondary):
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     assert Path(os.environ["XDG_STATE_HOME"]) == runtime / "state"
     assert Path(os.environ["XDG_CONFIG_HOME"]) == runtime / "config"
@@ -18,8 +18,6 @@ def check(binary, library):
     config = runtime / "config/moeland/config.toml"
     config.parent.mkdir(parents=True)
     state = runtime / "state/moeland/session.json"
-    primary = next(library.glob("SetA - Model01/*.model3.json"))
-    secondary = next(library.glob("SetB - secondary/*.model3.json"))
     defaults = f'library = "{library}"\nmodel = "{primary}"\npaused = true\n'
     config.write_text(defaults)
 
@@ -123,7 +121,11 @@ def check(binary, library):
     with run(primary) as status:
         assert status["model"] == str(primary)
         result = sp.run(
-            [binary.with_name("moelandctl"), "load", str(secondary.relative_to(library))],
+            [
+                binary.with_name("moelandctl"),
+                "load",
+                str(secondary.relative_to(library)),
+            ],
             check=False,
             capture_output=True,
         )
@@ -136,4 +138,22 @@ def check(binary, library):
 
 
 if __name__ == "__main__":
-    check(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("library", type=Path)
+    parser.add_argument(
+        "primary", type=Path, help="manifest with at least four outfits"
+    )
+    parser.add_argument(
+        "secondary",
+        type=Path,
+        help="manifest with six outfits, 40 expressions and a motion",
+    )
+    args = parser.parse_args()
+    library = args.library.resolve(strict=True)
+    check(
+        args.binary.resolve(strict=True),
+        library,
+        (library / args.primary).resolve(strict=True),
+        (library / args.secondary).resolve(strict=True),
+    )

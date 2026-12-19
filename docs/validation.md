@@ -1,12 +1,34 @@
 # moeland 验证记录
 
+## 运行检查
+
+本文以代号表示各次测试所用的模型。示例中的模型库、清单和设备路径需要替换为自己的路径。仓库不含测试素材，像素和指针测试依赖模型的构图及参数。涉及虚拟指针的测试只在隔离的合成器中运行。
+
+```bash
+cargo fmt --all --check
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy --locked -p moeland-web --target wasm32-unknown-unknown -- -D warnings
+cargo run --locked -p moeland-scene --example check-poses -- /path/to/models/*/*.moc3
+./scripts/build-web.sh
+uv run --no-project --with playwright --with pillow python scripts/smoke-web.py /path/to/model-folder
+```
+
+`check-poses` 检查参数 ID、默认值与范围，逐个采样 45 次，每步 0.1 秒。它不加载贴图，也不检查视觉效果。
+
+浏览器测试使用有图形界面的 Chromium，可用 `--chromium` 指定路径，用 `--flag=…` 传递启动参数。选择轮廓清晰、右下角有留白的立绘。若模型的 ParamAngleX 设为 20 后有明显变化，可加 `--parameter ParamAngleX` 检查第二个 Canvas、参数覆盖、暂停、独立释放和调参台复位。
+
+构建脚本依据 Cargo.lock 安装匹配的 wasm-bindgen CLI，将 JS、WASM 和类型声明输出到 `web/pkg/`。开发时无需 Node。运行 `./scripts/package-web.sh` 会通过 tsc 检查类型并用 npm 打包至 `target/dist/`。
+
 ## 桌面会话
 
-使用私有的运行、配置和状态目录，在 1280 × 900 Sway 下交替加载Model01和 Model04。通过真实菜单选择衣装后，在另一套衣装的悬停预览中退出。重启检查已确认的衣装、每人独立的表情、部分越界的位置、缩放和互动选项。另检查恢复默认、动作与隐藏状态不跨进程、显式路径优先、临时模式不写会话、旧 ID 标签不符时拒绝载入并保留当前场景。下方 PipeWire 测试覆盖初始关闭、三次重启分别恢复开、关、开，以及服务断开后保留选择。
+传入模型库和库内的两份清单。第一个角色需要至少四套衣装、一个表情和可点击的画布中心。第二个角色需要至少六套衣装、40 个表情和一个动作。
+
+使用私有的运行、配置和状态目录，在 1280 × 900 Sway 下交替加载 Model01 和 Model04。通过真实菜单选择衣装后，在另一套衣装的悬停预览中退出。重启检查已确认的衣装、每人独立的表情、部分越界的位置、缩放和互动选项。另检查恢复默认、动作与隐藏状态不跨进程、显式路径优先、临时模式不写会话、旧 ID 标签不符时拒绝载入并保留当前场景。下方 PipeWire 测试覆盖初始关闭、三次重启分别恢复开、关、开，以及服务断开后保留选择。
 
 ```bash
 cargo build --release --locked --bins
-scripts/sway-test.sh python scripts/smoke-session.py target/release/moeland "/path/to/models"
+scripts/sway-test.sh python scripts/smoke-session.py target/release/moeland /path/to/models A/A.model3.json B/B.model3.json
 ```
 
 ## PipeWire 与 OBS
@@ -17,29 +39,31 @@ scripts/sway-test.sh python scripts/smoke-session.py target/release/moeland "/pa
 
 ```bash
 cargo build --release --locked --bins
-scripts/sway-test.sh python scripts/smoke-pipewire.py target/release/moeland "/path/to/models/SetA - Model01/SetA - Model01.model3.json"
+scripts/sway-test.sh python scripts/smoke-pipewire.py target/release/moeland "/path/to/models/A/A.model3.json"
 ```
 
 ## 按人物合并后的模型库
 
-三作的 347 份独立导出合并为 28 个人物。SetA 有 13 人、97 个衣装和姿势组合，SetB 有 9 人、39 个组合，SetC 有 6 人、25 个组合。加上 SetD 的 46 人和 Sample，当前共 75 份清单。75 份均通过 Vulkan 非空首帧和时间步长一致性检查。SetC 的 Model09 仍有原始动作 02y 的 Part 引用警告，Sample 的原始动作警告不变。
+三组测试素材的 347 份独立导出合并为 28 个人物。SetA 有 13 人、97 个衣装和姿势组合，SetB 有 9 人、39 个组合，SetC 有 6 人、25 个组合。加上 SetD 的 46 人和 Sample，当次共 75 份清单。75 份均通过 Vulkan 非空首帧和时间步长一致性检查。SetC 的 Model09 仍有原始动作 02y 的 Part 引用警告，Sample 的原始动作警告不变。
 
-隔离双输出 Sway 下运行 `scripts/smoke-desktop.py`，验证 75 项索引，逐项切换Model05、Model06、Model02、Model03、Model07 和 Model08 的 82 个档位，再恢复默认。另在桌面确认两套衣装能原地切换。下方以代号区分不同测试样本。
+隔离双输出 Sway 下运行 `scripts/smoke-desktop.py`，验证 75 项索引，逐项切换 Model05、Model06、Model02、Model03、Model07 和 Model08 的 82 个档位，再恢复默认。另在桌面确认两套衣装能原地切换。
 
 ### 桌面模型库预览
+
+传入含多页预览的模型库和库内一份清单。起始角色应有表情、动作、衣装三个分类，且在画布上部中心可点击。
 
 2026-12-15 在隔离的 1280 × 900 Sway 输出上，经软链接索引并逐个加载上述 75 个模型。暂停主角色后打开「模型」，逐行滚动检查每张预览有内容，比较相邻两屏重叠的三张卡片，验证悬停、当前项定位、刷新和点击切换。首次浏览生成 75 张 PNG，约 3.9 MiB。再次浏览后逐文件比对，大小和修改时间均保持不变。另验证大小写混合搜索、重载和无效 ID 报错后保持选中。截图在 `target/library-demo.png`。
 
 ```bash
 cargo build --release --locked --bins
-scripts/sway-test.sh uv run --no-project --with pillow python scripts/smoke-library.py --binary target/release/moeland "/path/to/models"
+scripts/sway-test.sh uv run --no-project --with pillow python scripts/smoke-library.py --binary target/release/moeland /path/to/models A/A.model3.json
 ```
 
 ### 首次合并 SetD
 
-2026-12-14 将第四组模型的拆分版替换为 46 个人物目录，每人一个模型，共 158 套立绘搭配。保留其他 348 份模型。合并后再次运行下方 audit，394 份清单均通过加载、非空首帧和时间一致性检查。以下 921 份清单的记录对应合并前的模型库。
+2026-12-14 将 SetD 的拆分版替换为 46 个人物目录，每人一个模型，共 158 套立绘搭配。保留其他 348 份模型。合并后再次运行下方 audit，394 份清单均通过加载、非空首帧和时间一致性检查。以下 921 份清单的记录对应合并前的模型库。
 
-隔离双输出 Sway 中，桌面脚本验证Model05和Model06各只有一份可检索的清单，逐项播放 15 套和 22 套衣装并检查 `ParamOutfit`，再恢复默认。单独在桌面切换Model06的 `outfit/19`，确认浴衣的裙摆和脚部可见。编号随清单里的衣装顺序变化。
+隔离双输出 Sway 中，桌面脚本验证 Model05 和 Model06 各只有一份可检索的清单，逐项播放 15 套和 22 套衣装并检查 `ParamOutfit`，再恢复默认。单独在桌面切换 Model06 的 `outfit/19`，确认浴衣的裙摆和脚部可见。编号随清单里的衣装顺序变化。
 
 ## 静态画面与穿透
 
@@ -72,7 +96,7 @@ uv run --no-project --with playwright --with pillow python scripts/smoke-scale.p
 
 ### 演出面板
 
-在 1280 × 1000 的隔离 Sway 上将 SetA Model01放大到 161%，把画布左上角拖到 (−186, −16)。裙摆右缘位于 x = 344。按整张画布定位时面板左缘为 x = 498，改用可见轮廓后为 x = 360，间距从 154 缩至 16 个逻辑像素。`smoke-picker.py` 另检查面板位于人物左侧时的截图间距，允许掩码采样和半透明边缘造成少量误差，并检查预览期间面板坐标稳定。
+在 1280 × 1000 的隔离 Sway 上将 SetA Model01 放大到 161%，把画布左上角拖到 (−186, −16)。裙摆右缘位于 x = 344。按整张画布定位时面板左缘为 x = 498，改用可见轮廓后为 x = 360，间距从 154 缩至 16 个逻辑像素。`smoke-picker.py` 另检查面板位于人物左侧时的截图间距，允许掩码采样和半透明边缘造成少量误差，并检查预览期间面板坐标稳定。
 
 使用 SetA Model02（24 个表情、89 个动作、10 套衣装）在隔离 Sway 验证暂停时悬停换装、移开后逐像素复原、点击保留选择、切换表情、按行滚动与重开后恢复动作列表位置。浏览器测试也检查暂停预览、恢复默认和窄屏面板避让。测试素材只在本机读取。
 
@@ -104,9 +128,9 @@ scripts/sway-test.sh uv run --no-project --with pillow python scripts/smoke-pick
 
 ### 桌面视线跟踪
 
-在 1280 × 900 的隔离 Sway 下选择Model01的「平常」表情。指针从 (200, 50) 移到 (1260, 830) 时，旧版的 `ParamEyeBallX` 跟踪层从 −0.956 变为 +0.902，最终值却保持为 0。修复后最终值也从 −0.956 变为 +0.902。`smoke-picker.py` 在该类模型上检查菜单内上下移动、移到透明区和关闭菜单后的眼球最终值。`smoke-web.py` 检查网页演出面板与画布上的视线变化，还从同一暂停姿势分别向左右预览，比较实际像素与取消后的画面。
+在 1280 × 900 的隔离 Sway 下选择 Model01 的「平常」表情。指针从 (200, 50) 移到 (1260, 830) 时，旧版的 `ParamEyeBallX` 跟踪层从 −0.956 变为 +0.902，最终值却保持为 0。修复后最终值也从 −0.956 变为 +0.902。`smoke-picker.py` 在该类模型上检查菜单内上下移动、移到透明区和关闭菜单后的眼球最终值。`smoke-web.py` 检查网页演出面板与画布上的视线变化，还从同一暂停姿势分别向左右预览，比较实际像素与取消后的画面。
 
-另用 `trace` 检查Model01和Model02各 24 个表情、Sample 7 个表情。55 个表情的眼球和头部 X/Y 在正反两个方向均有变化。对有静态覆盖值的参数，检查回正后的朝向、眼睛开合、眉形与口型，并检查眨眼时保留零或负值的特殊眼型。
+另用 `trace` 检查 Model01 和 Model02 各 24 个表情、Sample 7 个表情。55 个表情的眼球和头部 X/Y 在正反两个方向均有变化。对有静态覆盖值的参数，检查回正后的朝向、眼睛开合、眉形与口型，并检查眨眼时保留零或负值的特殊眼型。
 
 125% 缩放下，在隔离 Hyprland 0.57.2 测得逻辑坐标，Sway 则为缓冲区像素。自动校准通过同一个输入区域内的指针事件区分两者。在关闭物理、固定周期参数的测试模型上，静止一秒内角色提交计数不变，透明父表面的单像素更新使移到另一侧的鼠标能再次带动视线。
 
@@ -116,7 +140,7 @@ scripts/sway-test.sh uv run --no-project --with pillow python scripts/smoke-pick
 
 ```bash
 cargo build --locked --bins --example drag-test
-MOELAND_MODE=1920x1440 scripts/sway-test.sh uv run --no-project --with pillow python scripts/smoke-wayland.py "/path/to/models/SetA - Model02/"*.model3.json
+MOELAND_MODE=1920x1440 scripts/sway-test.sh uv run --no-project --with pillow python scripts/smoke-wayland.py "/path/to/models/B/"*.model3.json
 MOELAND_MODE=1920x1440 scripts/sway-test.sh uv run --no-project --with pillow python scripts/smoke-zoom.py "/path/to/models/Sample/Sample.model3.json"
 ```
 
@@ -128,10 +152,10 @@ MOELAND_MODE=1920x1440 scripts/sway-test.sh uv run --no-project --with pillow py
 
 | 模型 | 动作文件 | 原因 |
 |---|---|---|
-| SetC Model0901、Model0902、Model0903、Model0904、Model0905、Model0906 | motions/02y.motion3.json | PartOpacity 指向不存在的 Part |
+| SetC Model09 的六套衣装 | motions/02y.motion3.json | PartOpacity 指向不存在的 Part |
 | Sample | motion/motion10.motion3.json | EyeBlink、LipSync 缺少对应参数组 |
 
-对 Sample、SetC Model0804、SetA Model02-01、SetD Model05 (衣装 01) 逐个播放全部 12、63、87、50 个动作。每个动作取切换前、切换后首帧、中点、终点前一个时间步和终点后一个时间步。保留参数、部件与九宫格内 RGBA 变化超过 2 的像素数。四者分别有 18、17、4、16 个带裁剪的网格。212 个动作都检测到画面变化，包含程序驱动与物理的影响。无原作逐帧参考，不能由此推断动作曲线完全还原。详细日志留在本机 target/motions.jsonl。
+对 Sample、SetC Model08-04、SetA Model02-01、SetD Model05 (衣装 01) 逐个播放全部 12、63、87、50 个动作。每个动作取切换前、切换后首帧、中点、终点前一个时间步和终点后一个时间步。保留参数、部件与九宫格内 RGBA 变化超过 2 的像素数。四者分别有 18、17、4、16 个带裁剪的网格。212 个动作都检测到画面变化，包含程序驱动与物理的影响。无原作逐帧参考，不能由此推断动作曲线完全还原。详细日志留在本机 target/motions.jsonl。
 
 ```bash
 MOELAND_AUDIT_MOTIONS=1 target/release/examples/audit /path/to/*.model3.json >target/motions.jsonl
@@ -140,9 +164,9 @@ target/release/examples/trace /path/to/model.model3.json >target/trace.jsonl
 uv run --no-project --with playwright python scripts/smoke-playback.py /path/to/model-directory
 ```
 
-同一视线轨迹在 60 Hz 采样 360 帧。0 秒看向 (0.9, 0.65)，0.5 秒反向，1 秒回正。SetC Model0804、上述 Model05 和 Model02-01 的原生与 WASM 最大参数绝对误差依次为 4.5e-7、5.8e-6、4.8e-6。验证重建后保留锁定参数和暂停、取消、过期请求、失败后继续使用、反复切换与三次挂载释放。七套衣装切换时逐一核对 ParamOutfit 及其他通道。
+同一视线轨迹在 60 Hz 采样 360 帧。0 秒看向 (0.9, 0.65)，0.5 秒反向，1 秒回正。SetC Model08-04、上述 Model05 和 Model02-01 的原生与 WASM 最大参数绝对误差依次为 4.5e-7、5.8e-6、4.8e-6。验证重建后保留锁定参数和暂停、取消、过期请求、失败后继续使用、反复切换与三次挂载释放。七套衣装切换时逐一核对 ParamOutfit 及其他通道。
 
-以 Model0804 的物理字典为准，振幅取全程峰峰值，稳定时间是回正后进入并持续保持在末帧值 ±1% 峰峰值以内的时间。数值为模型单位。
+以 Model08-04 的物理字典为准，振幅取全程峰峰值，稳定时间是回正后进入并持续保持在末帧值 ±1% 峰峰值以内的时间。数值为模型单位。
 
 | 参数 | 位置 | 峰峰值 | 稳定时间 |
 |---|---|---:|---:|
@@ -168,7 +192,7 @@ uv run --no-project --with playwright python scripts/smoke-playback.py /path/to/
 
 功耗取 12 个间隔 250 ms 的 hwmon 样本，显存为 mem_info_vram_used 两次读数之差。原生在四次重载后采样，浏览器在 742 × 531 的预览页首次载入后采样。驱动缓存、其他窗口与整卡功耗波动都计入，无法据此分离进程功耗或判定有无泄漏。原生进程 VmHWM 为 239,416 KiB。WASM 线性内存在加载前约 2.9 MiB，解码上传后高水位为 168.4 MiB，包含解析器、贴图副本和分配器保留空间，不含 JS 堆或显存。
 
-构建产物 WASM 为 6,174,494 字节，gzip -9 后 2,159,625 字节，Brotli -q 9 后 1,818,079 字节。含类型与宿主的本地 npm 包约 2.2 MB。当前保留按需加载与同设备换场景。资源切换有百毫秒级开销，若用于高频切换，优先单独评估 Worker 解码。尚无充分依据常驻多份解码缓存或引入 WebGL2。
+构建产物 WASM 为 6,174,494 字节，gzip -9 后 2,159,625 字节，Brotli -q 9 后 1,818,079 字节。含类型与宿主的本地 npm 包约 2.2 MB。当前保留按需加载与同设备换场景。资源切换有百毫秒级开销，若用于高频切换，优先单独评估 Worker 解码。此轮性能测试未覆盖 WebGL 2。
 
 ## 功能复测
 
@@ -181,8 +205,9 @@ cargo build --locked --bins --example drag-test
 cargo build --release --locked --bins --examples
 ./scripts/package-web.sh
 models="/path/to/models"
-sample="$models/SetA - Model02"
-MOELAND_OUTPUTS=2 scripts/sway-test.sh uv run --no-project --python 3.12 --with dbus-next python scripts/smoke-desktop.py "$models"
+sample="$models/A"
+# 在模型库路径后列出要逐一检查的衣装清单，第一个模型需支持 ParamAngleX。
+MOELAND_OUTPUTS=2 scripts/sway-test.sh uv run --no-project --python 3.12 --with dbus-next python scripts/smoke-desktop.py --binary target/release/moeland "$models" A/A.model3.json B/B.model3.json
 MOELAND_MODE=1920x1440 scripts/sway-test.sh uv run --no-project --with pillow python scripts/smoke-wayland.py "$sample"/*.model3.json
 flags=(--flag=--ozone-platform=wayland --flag=--enable-unsafe-webgpu --flag=--enable-features=Vulkan --flag=--use-angle=vulkan --flag=--disable-vulkan-surface)
 for suite in web scale playback; do
@@ -201,7 +226,7 @@ python scripts/baseline.py "$sample" /sys/class/drm/cardN/device
 ```bash
 cargo build --locked --release --bins --example audit
 MOELAND_AUDIT_INTERACTION=1 target/release/examples/audit /path/to/models/*/*.model3.json >target/interaction-audit.jsonl
-scripts/sway-test.sh python scripts/smoke-interaction.py target/release/moeland "/path/to/models/SetA - Model01/SetA - Model01.model3.json"
+scripts/sway-test.sh python scripts/smoke-interaction.py target/release/moeland "/path/to/models/A/A.model3.json"
 ```
 
 前者按 10 像素间距采样初始画面中不透明的位置，对比 1 倍和 3 倍的网格命中，再比较相同时刻有无回应时的 GPU 渲染结果。数组依次为头顶、脸、身体。75 个本地模型均有三区样本，225 次回应在 0.4 秒时均产生像素差异，3.6 秒时互动参数与基础表情一致。这个测试不判断动作情绪是否贴合每位角色。

@@ -142,7 +142,7 @@ moelandctl status
 ```bash
 ctl=target/release/moelandctl
 "$ctl" status
-"$ctl" list 'Model02'
+"$ctl" list 'Sample'
 "$ctl" load 'Sample/Sample.model3.json'
 "$ctl" commands
 "$ctl" play motion/Idle/0 1

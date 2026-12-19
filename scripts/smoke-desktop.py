@@ -26,7 +26,7 @@ class Watcher(ServiceInterface):
         self.ready.set_result(name)
 
 
-async def main(library, binary):
+async def main(library, binary, models):
     cli = binary.with_name("moelandctl")
 
     def ctl(*args):
@@ -48,7 +48,7 @@ async def main(library, binary):
     await bus.request_name("org.kde.StatusNotifierWatcher")
     config = Path(os.environ["XDG_CONFIG_HOME"]) / "moeland"
     config.mkdir(parents=True)
-    model = next(library.glob("SetA - Model02/*.model3.json"))
+    model = models[0]
     (config / "config.toml").write_text(
         f'library = "{library}"\nmodel = "{model}"\noutput = "HEADLESS-1"\ntray = true\n'
     )
@@ -62,11 +62,11 @@ async def main(library, binary):
         )
         await asyncio.sleep(0.3)
         status = await asyncio.to_thread(ctl, "status")
-        assert status["indexed"] == len(list(library.glob("*/*.model3.json")))
+        assert status["indexed"] == len(list(library.rglob("*.model3.json")))
         print("initial", status, flush=True)
         assert ctl("refresh") == status["indexed"]
         assert ctl("status")["model"] == str(model)
-        assert ctl("list", "Model02")
+        assert str(model.relative_to(library)) in ctl("list", model.name)
         for args in [
             ["output", "does-not-exist"],
             ["set", "unknown", "1"],
@@ -102,21 +102,14 @@ async def main(library, binary):
         sway("create_output")
         await asyncio.sleep(0.3)
         assert len(ctl("outputs")) == 2
-        for name, count in [
-            ("SetD - Model05", 15),
-            ("SetD - Model06", 22),
-            ("SetA - Model02", 10),
-            ("SetA - Model03", 23),
-            ("SetB - Model07", 7),
-            ("SetC - Model08", 5),
-        ]:
-            matches = ctl("list", name)
-            assert matches == [f"{name}/{name}.model3.json"], matches
-            ctl("load", matches[0])
+        for manifest in models:
+            model_id = str(manifest.relative_to(library))
+            labels = json.loads(manifest.read_bytes())["Waifuland"]["Outfits"]
+            assert labels, f"no outfits in {model_id}"
+            assert ctl("list", model_id) == [model_id]
+            ctl("load", model_id)
             choices = [c for c in ctl("commands") if c["kind"] == "outfit"]
-            assert len(choices) == count
-            if name == "SetD - Model06":
-                assert choices[19]["label"] == "浴衣"
+            assert [c["label"] for c in choices] == labels
             for index, choice in enumerate(choices):
                 ctl("play", choice["id"])
                 assert any(
@@ -141,5 +134,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("library", type=Path)
     parser.add_argument("--binary", type=Path, default=Path("target/debug/moeland"))
+    parser.add_argument(
+        "models",
+        nargs="+",
+        type=Path,
+        help="wardrobe manifests relative to the library",
+    )
     args = parser.parse_args()
-    asyncio.run(main(args.library.resolve(), args.binary.resolve()))
+    library = args.library.resolve(strict=True)
+    models = [(library / path).resolve(strict=True) for path in args.models]
+    asyncio.run(main(library, args.binary.resolve(), models))

@@ -14,7 +14,7 @@ from PIL import Image, ImageChops, ImageStat
 input_at = runpy.run_path(str(Path(__file__).with_name("smoke-picker.py")))["input_at"]
 
 
-def check(binary, library):
+def check(binary, library, initial):
     def ctl(*args):
         return json.loads(
             subprocess.check_output([binary.with_name("moelandctl"), *args])
@@ -28,7 +28,7 @@ def check(binary, library):
     config.mkdir(parents=True)
     link = config / "models"
     link.symlink_to(library, target_is_directory=True)
-    model = next(link.glob("SetA - Model01/*.model3.json"))
+    model = link / (library / initial).resolve(strict=True).relative_to(library)
     (config / "config.toml").write_text(
         f'library = "{link}"\nmodel = "{model}"\npaused = true\n'
     )
@@ -118,13 +118,19 @@ def check(binary, library):
         assert (
             before["model"] == start["model"] and before["elapsed"] == start["elapsed"]
         )
-        at(50, 154, 1)
+        # Select a different card even when the current model starts a row.
+        row = min(current // 3, (len(ids) - 1) // 3 - 1)
+        column = int(current == row * 3)
+        at(50 + 85 * column, 154, 1)
         after = ctl("status")
         assert after["menu"] is None and after["model"] == str(
-            (link / ids[current // 3 * 3]).resolve()
+            (link / ids[row * 3 + column]).resolve()
         )
         assert after["model"] != before["model"]
-        assert ctl("list", "sETa") == [name for name in ids if "SetA" in name]
+        query = model.name.swapcase()
+        assert ctl("list", query) == [
+            name for name in ids if query.lower() in name.lower()
+        ]
         for name in ids:
             assert ctl("load", name)
             assert ctl("status")["model"] == str((link / name).resolve(strict=True))
@@ -148,5 +154,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("library", type=Path)
     parser.add_argument("--binary", type=Path, default=Path("target/debug/moeland"))
+    parser.add_argument(
+        "initial", type=Path, help="initial manifest relative to the library"
+    )
     args = parser.parse_args()
-    check(args.binary.resolve(), args.library.resolve(strict=True))
+    check(args.binary.resolve(), args.library.resolve(strict=True), args.initial)
